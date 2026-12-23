@@ -17,6 +17,7 @@ export default {
     // Strip the .js extension from ESM-style relative imports so ts-jest can
     // resolve the .ts source (e.g. './cache.js' -> './cache').
     '^(\\.{1,2}/.*)\\.js$': '$1',
+    '^uncrypto$': '<rootDir>/node_modules/uncrypto/dist/crypto.node.cjs',
     '^@/(.*)$': '<rootDir>/$1',
     '^@components/(.*)$': '<rootDir>/components/$1',
     '^@services/(.*)$': '<rootDir>/services/$1',

@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { timingSafeEqual } from 'crypto';
 import { refreshPetitions, refreshSponsorRegister, refreshAllHistoryBuckets } from '../../services/aiService.js';
+import { runExplanations } from '../../services/explainNews.js';
 
 if (!process.env.CRON_SECRET) {
   console.warn('[Cron] CRON_SECRET is not set, so /api/cron/refresh will reject all requests until it is configured.');
@@ -25,6 +26,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     ['refreshPetitions', refreshPetitions],
     ['refreshSponsorRegister', refreshSponsorRegister],
     ['refreshAllHistoryBuckets', refreshAllHistoryBuckets],
+    ['explainNews', runExplanations],
   ];
   const results = await Promise.allSettled(tasks.map(([, refresh]) => refresh()));
   const failed: string[] = [];

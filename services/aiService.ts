@@ -1,181 +1,15 @@
 /**
  * aiService.ts
- * Server-side AI service using direct Gemini Search for live news and the
- * free fallback lanes for bounded formatting/classification work.
- * Responses are disk-cached and refreshed once per day at local midnight.
+ * Sponsor register, historical ledger and petitions services.
  */
 
 import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, SponsorChangeItem, SponsorCandidate, PetitionItem, PetitionsResult, PetitionSignatureSnapshot } from '../types.js';
 import * as cache from './cache.js';
-import { stripMarkdown } from '../utils/text.js';
-import { parseUpdatesText, newsDedupeKey, NEWS_CATEGORIES } from '../utils/newsParsing.js';
 import { canonicalName } from '../utils/canonicalName.js';
 
 export { canonicalName };
 
-const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const ORCA_API_URL = 'https://api.orcarouter.ai/v1/chat/completions';
-const HETZNER_API_URL = 'https://inference.hetzner.com/api/v1/chat/completions';
-const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GEMINI_TIMEOUT_MS = 120_000;
-const FREE_LANE_TIMEOUT_MS = 30_000;
-
-// Lazy getters: resolved at call time, after loadEnvFile() has run.
-const getApiKey = () => process.env.GEMINI_API_KEY_PAID || process.env.GEMINI_API_KEY || '';
-const getBaseModel = () => process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-const getOnlineModel = () => getBaseModel();
-
 // ─── helpers ────────────────────────────────────────────────────────────────
-
-function parseDelimitedBlocks(text: string, startDelim: string, endDelim: string): string[] {
-  return (text || '').split(startDelim).slice(1).map(block => block.split(endDelim)[0]);
-}
-
-function extractKeyValues(blockText: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const line of blockText.split('\n')) {
-    const match = line.match(/^([A-Z_]+):\s*(.*)/);
-    if (match) result[match[1].toLowerCase()] = match[2].trim();
-  }
-  return result;
-}
-
-// ─── AI calls ────────────────────────────────────────────────────────────────
-
-interface AiMessage {
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-}
-
-interface AiResult {
-  text: string;
-  annotations: any[];
-}
-
-async function callGeminiSearch(
-  messages: AiMessage[],
-  maxTokens: number = 8192,
-  temperature?: number
-): Promise<AiResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) throw new Error('GEMINI_API_KEY_PAID or GEMINI_API_KEY is not set.');
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-  const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
-  const contents = messages.filter(m => m.role !== 'system').map(m => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
-
-  try {
-    const resp = await fetch(`${GEMINI_API_URL}/${getOnlineModel()}:generateContent`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        ...(system ? { system_instruction: { parts: [{ text: system }] } } : {}),
-        contents,
-        tools: [{ google_search: {} }],
-        generationConfig: {
-          maxOutputTokens: maxTokens,
-          ...(temperature !== undefined ? { temperature } : {}),
-        },
-      }),
-    });
-    if (!resp.ok) throw new Error(`Gemini ${resp.status}: ${await resp.text().catch(() => '')}`);
-    const json = await resp.json() as any;
-    const candidate = json.candidates?.[0];
-    const text = (candidate?.content?.parts || []).map((p: any) => p.text || '').join('');
-    const grounding = candidate?.groundingMetadata || {};
-    const annotations = (grounding.groundingChunks || [])
-      .filter((c: any) => c?.web?.uri)
-      .map((c: any) => ({ type: 'url_citation', url_citation: { url: c.web.uri, title: c.web.title || '' } }));
-    return { text, annotations };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function callFreeLane(
-  messages: AiMessage[],
-  maxTokens: number = 8192,
-  temperature?: number
-): Promise<AiResult> {
-  const rungs = [
-    {
-      name: 'Hetzner Qwen 3.6 35B',
-      url: HETZNER_API_URL,
-      key: process.env.HETZNER_INFERENCE_API_KEY,
-      model: 'Qwen/Qwen3.6-35B-A3B-FP8',
-      headers: {},
-      extra: { chat_template_kwargs: { enable_thinking: false } },
-    },
-    {
-      name: 'Groq GPT-OSS 120B',
-      url: GROQ_API_URL,
-      key: process.env.GROQ_API_KEY,
-      model: 'openai/gpt-oss-120b',
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      extra: {},
-    },
-    {
-      name: 'OrcaRouter DeepSeek V4 Flash',
-      url: ORCA_API_URL,
-      key: process.env.ORCAROUTER_API_KEY,
-      model: 'deepseek/deepseek-v4-flash-free',
-      headers: {},
-      extra: {},
-    },
-  ];
-  const errors: string[] = [];
-  for (const rung of rungs) {
-    if (!rung.key) {
-      errors.push(`${rung.name}: missing key`);
-      continue;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FREE_LANE_TIMEOUT_MS);
-    try {
-      const resp = await fetch(rung.url, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${rung.key}`,
-          ...(rung.headers as Record<string, string>),
-        },
-        body: JSON.stringify({
-          model: rung.model,
-          messages,
-          max_tokens: maxTokens,
-          ...(temperature !== undefined ? { temperature } : {}),
-          ...rung.extra,
-        }),
-      });
-      if (!resp.ok) {
-        errors.push(`${rung.name}: HTTP ${resp.status}`);
-        continue;
-      }
-      const json = await resp.json() as any;
-      const text = json.choices?.[0]?.message?.content || '';
-      if (text.trim()) return { text, annotations: [] };
-      errors.push(`${rung.name}: empty response`);
-    } catch (err) {
-      errors.push(`${rung.name}: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  throw new Error(`All free lanes failed: ${errors.join('; ')}`);
-}
-
-function annotationsToSources(annotations: any[]): { web?: { uri?: string; title?: string } }[] {
-  return annotations.map(a => ({ web: { uri: a.url_citation.url, title: a.url_citation.title || '' } }));
-}
 
 // ─── GOV.UK sponsor register (CSV-based, authoritative) ──────────────────────
 
@@ -251,8 +85,8 @@ export async function fetchRegisterCsvUrl(): Promise<string | null> {
 // persisted to the shared cache: the parsed register is ~24MB, well over
 // Upstash's 10MB free-tier max request size, so a Redis write would just
 // fail silently on every cold start for no benefit. Exported so the nightly
-// refresh cycle can call it directly, mirroring refreshUpdates/refreshPetitions/
-// refreshSponsorNews — those are small enough to cache, this one isn't.
+// refresh cycle can call it directly, mirroring refreshPetitions — that one is
+// small enough to cache, this one isn't.
 export async function refreshSponsorRegister(): Promise<void> {
   try {
     const csvUrl = await fetchRegisterCsvUrl();
@@ -532,214 +366,6 @@ function searchRegisterCandidates(name: string, limit: number = 5): SponsorCandi
   return result;
 }
 
-const UPDATE_ITEM_FORMAT = `|START|
-TITLE: [Short punchy headline]
-STATUS: [Active | Passed | Proposed | Discussion]
-DATE: [Stage date, e.g. "Effective 4th April"]
-CATEGORY: [Work | Student | Family | Asylum | General]
-SUMMARY: [2 clear sentences explaining the change with specific numbers if relevant]
-DETAILS: [80-100 words explaining WHY, context, controversy]
-TIMELINE: [Chronological key dates: "Date: Event; Date: Event"]
-IMPACT: [1 sentence on who is affected]
-NEXT_STEPS: [Specific future date or event, or "Awaiting government timeline"]
-SOURCE_URL: [Direct deep link to gov.uk or parliament.uk document. Leave EMPTY if no specific link found]
-SEARCH_KEYWORDS: [Exact search query to find this on Gov.uk]
-|END|`;
-
-const PROMPTS = {
-  latestUpdates: `Search for the most recent official changes, House of Commons debates, MP statements, and Home Office announcements regarding UK immigration from the last 30-60 days.
-
-STRICT SEARCH CONSTRAINT: Restrict results to OFFICIAL GOVERNMENT SOURCES (site:gov.uk or site:parliament.uk). Do not include information only found on news sites unless verified on a government site.
-
-SPECIFIC TOPICS: Check for: "Skilled Worker Indefinite Leave to Remain (ILR) extension", "5-year route changes", "Settlement updates", "Salary threshold changes".
-
-Find up to 8-10 updates, but only as many as are genuinely distinct — never invent or split coverage just to fill a quota.
-
-DEDUPLICATION: If multiple changes trace back to the same underlying policy, speech, or announcement (e.g. the same new rule described in both a formal document and a plain-language statement), report it ONCE, in the category it fits best. Do not create separate entries that describe the same real-world change from different angles.
-
-For EACH update use this EXACT format:
-
-${UPDATE_ITEM_FORMAT}`,
-
-  // Used to seed the archive for a category the daily search hasn't
-  // surfaced anything for yet (e.g. no Family news in the last 30-60 days) —
-  // looks back further so a quiet category still gets real past coverage
-  // instead of sitting empty.
-  categoryBackfill: (category: string) => `Search for official UK Home Office and Parliament changes specifically affecting the "${category}" immigration category (visas, rules, or announcements relevant to ${category.toLowerCase()} applicants) from the last 12 months.
-
-STRICT SEARCH CONSTRAINT: Restrict results to OFFICIAL GOVERNMENT SOURCES (site:gov.uk or site:parliament.uk).
-
-Find up to 4 genuinely distinct, real changes. If fewer than 4 real changes exist for this category in the last 12 months, report only the real ones — never invent or pad the list.
-
-For EACH update use this EXACT format:
-
-${UPDATE_ITEM_FORMAT}`,
-
-  // Standalone classifier call, not the generation call — asking the search/
-  // generation prompt to self-censor against a known-titles list was tested
-  // live and failed (it re-generated a 4th paraphrase of an already-archived
-  // story despite an explicit exclusion list). A narrow, single-purpose
-  // judgment call on a candidate + existing titles is far more reliable.
-  duplicateCheck: (candidateTitle: string, existingTitles: string[]) => `You are checking for duplicate news coverage of the same real-world policy event.
-
-CANDIDATE HEADLINE: "${candidateTitle}"
-
-EXISTING HEADLINES ALREADY IN THE ARCHIVE:
-${existingTitles.map(t => `- ${t}`).join('\n')}
-
-Does the candidate headline describe the SAME underlying real-world policy change as any existing headline, even worded completely differently, covering the same policy from a different angle (e.g. the announcement vs. the guidance/instructions that implement it vs. the legal instrument vs. a minister's statement about it)? Treat all of these as ONE event, not separate news.
-
-Example: "Skilled Worker salary threshold raised to GBP 41,700" and "Home Office publishes updated sponsor guidance on new salary threshold" are the SAME event (one is the announcement, one is the implementing guidance for that same change) -> DUPLICATE.
-
-Only answer NEW if the candidate is a genuinely different policy decision, not just a different document/angle covering the same decision.
-
-Answer with exactly one word: DUPLICATE or NEW. No explanation.`,
-
-  sponsorNews: `Search for "recently added to UK sponsor register" and "UK sponsor license revoked companies" from the last 30-60 days.
-
-Find companies that have been ADDED or REMOVED/REVOKED from the register.
-
-Format each item as:
-|NEWS_START|
-COMPANY: [Company Name]
-DATE: [Date of action]
-TYPE: [ADDED or REVOKED or INFO]
-DETAILS: [Brief detail]
-|NEWS_END|
-
-Return 5-6 items. No intro text.`,
-};
-
-// ─── refresh functions (always fetch live) ───────────────────────────────────
-
-// A year of history plus a buffer, so nothing drops off the archive right at
-// the one-year mark due to clock/timezone slop.
-const ARCHIVE_MAX_AGE_MS = 370 * 24 * 60 * 60 * 1000;
-// How many of the most recent archived items to surface per category on the
-// homepage feed when today's fresh batch alone doesn't have that many.
-const CATEGORY_DISPLAY_COUNT = 4;
-
-// Asks a narrow, single-purpose classifier call whether a candidate headline
-// covers the same real-world event as one already archived (same category
-// only, to keep the comparison relevant and the call count bounded). Catches
-// what newsDedupeKey's lexical key can't: independent AI calls (daily refresh
-// vs. category backfill) phrasing the identical policy change differently
-// (e.g. "Visa Brake Imposed on..." vs "Suspension of Visa Routes for...").
-// Fails open (treats as not-a-duplicate) so a classifier hiccup never costs a
-// real item.
-async function isDuplicateEvent(candidateTitle: string, existingTitles: string[]): Promise<boolean> {
-  if (existingTitles.length === 0) return false;
-  try {
-    // temperature: 0 — this is a yes/no judgment call, not creative
-    // generation. Left at the default (sampling) temperature, the same
-    // candidate/existing pair was observed to flip between DUPLICATE and NEW
-    // across runs.
-    const { text } = await callFreeLane(
-      [{ role: 'user', content: PROMPTS.duplicateCheck(candidateTitle, existingTitles) }],
-      10,
-      0
-    );
-    return text.trim().toUpperCase().startsWith('DUPLICATE');
-  } catch (err) {
-    console.error('[aiService] Duplicate check failed, keeping item:', err);
-    return false;
-  }
-}
-
-// Rebuilds both the archive (merge + prune) and the homepage display cache
-// from a fresh set of parsed items. Shared by the main daily refresh and the
-// thin-category backfill below, which both need to do this same bookkeeping.
-async function mergeIntoArchiveAndRebuildDisplay(freshItems: NewsItem[], sources: any[]): Promise<UpdatesResponse> {
-  const archive: NewsItem[] = (await cache.get('updates-archive')) || [];
-  const existingKeys = new Set(archive.map(a => newsDedupeKey(a.title)));
-
-  // Lexical pass first (cheap, catches literal repeats), then a semantic
-  // pass against same-category archive titles. Sequential, not parallel: two
-  // duplicate items can arrive in the very same AI response (seen live —
-  // "Visa Brake Imposed on Student Visas for Four Countries" and "Visa Brake
-  // Imposed on Four Countries Due to Asylum Claims" both came back from one
-  // categoryBackfill call for Student). Checking in parallel against a fixed
-  // archive snapshot misses that, since neither existed in the archive yet —
-  // only comparing each candidate against the growing archive, one at a
-  // time, catches duplicates within the same batch too.
-  for (const item of freshItems) {
-    const key = newsDedupeKey(item.title);
-    if (existingKeys.has(key)) continue;
-    const sameCategoryTitles = archive.filter(a => a.category === item.category).map(a => a.title);
-    // Keep the free classifier input bounded. Hetzner is a small-context,
-    // rate-limited lane and the archive can grow well beyond one prompt.
-    if (await isDuplicateEvent(item.title, sameCategoryTitles.slice(-40))) continue;
-    archive.push(item);
-    existingKeys.add(key);
-  }
-
-  const cutoff = Date.now() - ARCHIVE_MAX_AGE_MS;
-  const pruned = archive.filter(a => a.parsedDate >= cutoff);
-  pruned.sort((a, b) => b.parsedDate - a.parsedDate);
-  await cache.set('updates-archive', pruned);
-
-  // Build the homepage display set: the most recent items per category,
-  // backfilled from the archive so a quiet category (e.g. no fresh Family
-  // news today) still shows real past coverage instead of sitting empty —
-  // rather than pressuring the AI to invent coverage to fill a quota.
-  const display: NewsItem[] = [];
-  for (const category of NEWS_CATEGORIES) {
-    display.push(...pruned.filter(item => item.category === category).slice(0, CATEGORY_DISPLAY_COUNT));
-  }
-  display.sort((a, b) => b.parsedDate - a.parsedDate);
-
-  const result: UpdatesResponse = { items: display, sources };
-  await cache.set('updates', result);
-  console.log(`[Cache] Refreshed: updates (${freshItems.length} fresh, ${pruned.length} archived, ${display.length} displayed)`);
-  return result;
-}
-
-export async function refreshUpdates(): Promise<UpdatesResponse> {
-  const { text, annotations } = await callGeminiSearch(
-    [{ role: 'user', content: PROMPTS.latestUpdates }],
-    12000
-  );
-  return mergeIntoArchiveAndRebuildDisplay(parseUpdatesText(text || ''), annotationsToSources(annotations));
-}
-
-// Cron-only: seeds any category still thin after the daily refresh with a
-// one-off wider-window search per category, so it isn't stuck empty until
-// real news happens to mention it. NOT called from getUpdates()'s cold-cache
-// fallback — this can make up to 5 sequential AI calls, and a live request's
-// timeout budget on Vercel is much tighter than the cron job's.
-export async function backfillThinCategories(): Promise<void> {
-  const archive: NewsItem[] = (await cache.get('updates-archive')) || [];
-  const thinCategories = NEWS_CATEGORIES.filter(
-    category => archive.filter(a => a.category === category).length < CATEGORY_DISPLAY_COUNT
-  );
-  if (thinCategories.length === 0) return;
-
-  const existingKeys = new Set(archive.map(a => newsDedupeKey(a.title)));
-  const freshItems: NewsItem[] = [];
-  for (const category of thinCategories) {
-    try {
-      const { text } = await callGeminiSearch(
-        [{ role: 'user', content: PROMPTS.categoryBackfill(category) }],
-        6000
-      );
-      for (const item of parseUpdatesText(text || '')) {
-        const key = newsDedupeKey(item.title);
-        if (!existingKeys.has(key)) {
-          freshItems.push(item);
-          existingKeys.add(key);
-        }
-      }
-    } catch (err) {
-      console.error(`[aiService] Category backfill failed for ${category}:`, err);
-    }
-  }
-
-  if (freshItems.length === 0) return;
-  const cachedUpdates = (await cache.get('updates')) as UpdatesResponse | undefined;
-  await mergeIntoArchiveAndRebuildDisplay(freshItems, cachedUpdates?.sources || []);
-  console.log(`[Cache] Backfilled thin categories: ${thinCategories.join(', ')}`);
-}
-
 // ─── UK Parliament petitions (official API, no AI involved) ─────────────────
 
 // Search terms broad enough to surface the real highest-signature immigration
@@ -862,32 +488,6 @@ export async function refreshPetitions(): Promise<PetitionsResult> {
   await cache.set('petitions:v3', result);
   console.log(`[Cache] Refreshed: petitions (${petitions.length} found)`);
   return result;
-}
-
-export async function refreshSponsorNews(): Promise<SponsorNewsItem[]> {
-  const { text } = await callGeminiSearch(
-    [{ role: 'user', content: PROMPTS.sponsorNews }],
-    2048
-  );
-  const items: SponsorNewsItem[] = [];
-  const blocks = parseDelimitedBlocks(text || '', '|NEWS_START|', '|NEWS_END|');
-  blocks.forEach(block => {
-    const kv = extractKeyValues(block);
-    if (!kv.company) return;
-    let changeType: 'added' | 'revoked' | 'info' = 'info';
-    const t = (kv.type || '').toUpperCase();
-    if (t.includes('ADDED')) changeType = 'added';
-    else if (t.includes('REVOKED') || t.includes('REMOVED')) changeType = 'revoked';
-    items.push({
-      title: stripMarkdown(kv.company),
-      date: kv.date || 'Recent',
-      summary: stripMarkdown(kv.details || ''),
-      changeType,
-    });
-  });
-  await cache.set('sponsor-news', items);
-  console.log('[Cache] Refreshed: sponsor-news');
-  return items;
 }
 
 // ─── public getters (serve from cache; refresh once if cold) ─────────────────
@@ -1504,9 +1104,7 @@ export function initCache(): void {
   // needs one.
   ensureSponsorDataLoaded().catch(err => console.error('[Register] Background load failed:', err));
 
-  if (!getApiKey()) {
-    console.log('[Cache] No API key, skipping feed warm-up');
-  } else if (!process.env.KV_REST_API_URL) {
+  if (!process.env.KV_REST_API_URL) {
     // On Vercel, the midnight cron job + Redis handle cache refresh; skip warm-up to avoid extra API calls.
     // On local/Render (no KV_REST_API_URL), warm up any feeds not yet in the disk cache.
     for (const [key, refreshFn] of [

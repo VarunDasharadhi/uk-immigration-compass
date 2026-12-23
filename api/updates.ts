@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { fetchOfficialNews } from '../services/govuk.js';
+import { fetchNewsWithExplanations } from '../services/newsWithExplanations.js';
 
 export const config = { maxDuration: 30 };
 
@@ -7,7 +7,7 @@ const UNAVAILABLE_MESSAGE = 'We could not reach GOV.UK just now. Please try agai
 
 export default async function handler(_req: VercelRequest, res: VercelResponse) {
   try {
-    const data = await fetchOfficialNews();
+    const data = await fetchNewsWithExplanations();
     res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
     res.status(200).json(data);
   } catch (err) {

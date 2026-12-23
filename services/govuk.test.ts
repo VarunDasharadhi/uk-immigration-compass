@@ -13,6 +13,13 @@ const NEWS_PAYLOAD = {
       content_store_document_type: 'news_story',
     },
     {
+      title: 'UK suspends Eritrean visit visas in first-of-its-kind action',
+      description: 'Home Office announcement on visit visas',
+      link: '/government/news/eritrean-visit-visas',
+      public_timestamp: '2026-12-15T10:00:00Z',
+      content_store_document_type: 'news_story',
+    },
+    {
       title: 'Older item',
       description: 'Older summary',
       link: '/government/news/older',
@@ -235,6 +242,13 @@ test('test_1_official_news_copied_unchanged_newest_first_and_bad_items_skipped',
       type: 'News story',
     },
     {
+      title: 'UK suspends Eritrean visit visas in first-of-its-kind action',
+      summary: 'Home Office announcement on visit visas',
+      date: '2026-12-15T10:00:00Z',
+      url: 'https://www.gov.uk/government/news/eritrean-visit-visas',
+      type: 'News story',
+    },
+    {
       title: 'Older item',
       summary: 'Older summary',
       date: '2026-12-10T10:00:00Z',
@@ -303,7 +317,7 @@ test('test_2_route_returns_502_no_store_when_either_govuk_request_fails', async 
     's-maxage=3600, stale-while-revalidate=3600'
   );
   expect(successRes.status).toHaveBeenCalledWith(200);
-  expect(successRes.json.mock.calls[0][0].news).toHaveLength(2);
+  expect(successRes.json.mock.calls[0][0].news).toHaveLength(3);
   expect(successRes.json.mock.calls[0][0].rules).toHaveLength(5);
 
   const rejectFetch = jest.fn().mockRejectedValue(new Error('GOV.UK unreachable'));
@@ -325,11 +339,15 @@ test('test_3_updates_route_makes_no_ai_or_redis_call', async () => {
   jest.resetModules();
   const aiCalls = jest.fn();
   const redisCalls = jest.fn();
+  const getFresh = jest.fn().mockResolvedValue(undefined);
   jest.doMock('./aiService.js', () => ({
     getUpdates: () => { aiCalls(); throw new Error('AI should not be called'); },
   }));
-  jest.doMock('./cache.js', () => new Proxy({}, {
-    get: () => () => { redisCalls(); throw new Error('Redis should not be called'); },
+  jest.doMock('./cache.js', () => ({
+    getFresh,
+    get: () => { redisCalls(); throw new Error('Redis should not be called'); },
+    set: () => { redisCalls(); throw new Error('Redis should not be called'); },
+    getRedisClient: () => { redisCalls(); throw new Error('Redis should not be called'); },
   }));
   const { fetchMock, calls } = installGovFetch();
   const { default: handler } = await import('../api/updates.js');
@@ -340,6 +358,7 @@ test('test_3_updates_route_makes_no_ai_or_redis_call', async () => {
   expect(res.status).toHaveBeenCalledWith(200);
   expect(aiCalls).not.toHaveBeenCalled();
   expect(redisCalls).not.toHaveBeenCalled();
+  expect(getFresh).toHaveBeenCalledWith('news:explained:v1');
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(calls.every(url => url.startsWith('https://www.gov.uk/'))).toBe(true);
 
@@ -355,10 +374,22 @@ test('test_3_updates_route_makes_no_ai_or_redis_call', async () => {
       's-maxage=3600, stale-while-revalidate=3600'
     );
     const body = JSON.parse(response.body);
-    expect(body.news).toHaveLength(2);
+    expect(body.news).toHaveLength(3);
     expect(server.ai.getUpdates).not.toHaveBeenCalled();
     expect(calls.every(url => url.startsWith('https://www.gov.uk/'))).toBe(true);
   } finally {
     await started.close();
   }
+});
+
+test('test_12_home_office_eritrean_visit_visa_item_is_listed', async () => {
+  installGovFetch();
+  jest.resetModules();
+  const { fetchOfficialNews } = await import('./govuk.js');
+
+  const result = await fetchOfficialNews();
+
+  expect(result.news.map(item => item.title)).toContain(
+    'UK suspends Eritrean visit visas in first-of-its-kind action'
+  );
 });

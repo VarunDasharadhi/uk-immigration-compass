@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
-import type { OfficialNews as OfficialNewsData } from '../types';
+import type { Explanation, ExplanationPoint, OfficialNews as OfficialNewsData } from '../types';
 
 const PAGE_SIZE = 10;
 const UNAVAILABLE_MESSAGE = 'We could not reach GOV.UK just now. Please try again shortly.';
@@ -55,6 +55,79 @@ const TitleLink: React.FC<{ title: string; url: string; className: string }> = (
     >
       {title}
     </a>
+  );
+};
+
+const ExplanationSection: React.FC<{ title: string; points?: ExplanationPoint[]; emptyText?: string }> = ({
+  title,
+  points,
+  emptyText,
+}) => (
+  <div className="mt-4">
+    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</h4>
+    {points && points.length > 0 ? (
+      <ul className="mt-2 list-disc pl-5 space-y-1 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+        {points.map((point, index) => (
+          <li key={index} className="break-words">
+            {point.text}
+          </li>
+        ))}
+      </ul>
+    ) : emptyText ? (
+      <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{emptyText}</p>
+    ) : null}
+  </div>
+);
+
+const ExplanationDetails: React.FC<{ explanation: Explanation; isSample?: boolean }> = ({
+  explanation,
+  isSample = false,
+}) => {
+  const quotes = [
+    ...explanation.whatChanges,
+    ...explanation.whoIsAffected,
+    ...explanation.startDates,
+  ].map(point => point.quote);
+
+  return (
+    <details className="mt-3 rounded-lg border border-slate-200/70 dark:border-slate-800 p-3">
+      <summary className="cursor-pointer text-sm font-semibold text-blue-700 dark:text-blue-400">
+        Plain English summary (AI)
+      </summary>
+      <div className="mt-3">
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed break-words">
+          Written by AI from the linked GOV.UK page. Not legal advice. Check the original.
+        </p>
+        {isSample ? (
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed break-words">
+            Preview sample, not produced by the live system.
+          </p>
+        ) : null}
+        <ExplanationSection title="What changes" points={explanation.whatChanges} />
+        {explanation.whoIsAffected.length > 0 ? (
+          <ExplanationSection title="Who is affected" points={explanation.whoIsAffected} />
+        ) : null}
+        <ExplanationSection
+          title="When it starts"
+          points={explanation.startDates}
+          emptyText="We could not find a start date in this document."
+        />
+        {quotes.length > 0 ? (
+          <details className="mt-4">
+            <summary className="cursor-pointer text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+              Show the wording this comes from
+            </summary>
+            <ul className="mt-2 list-disc pl-5 space-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              {quotes.map((quote, index) => (
+                <li key={index} className="break-words">
+                  {quote}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </div>
+    </details>
   );
 };
 
@@ -130,7 +203,7 @@ export const OfficialNews: React.FC<OfficialNewsProps> = ({ showAll = false }) =
   return (
     <div className="space-y-6">
       <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed px-1 break-words">
-        Titles and summaries are copied word for word from GOV.UK. Read from GOV.UK at{' '}
+        Titles and official summaries are copied word for word from GOV.UK. Read from GOV.UK at{' '}
         {formatCheckedAt(data.checkedAt)}.
       </p>
 
@@ -152,6 +225,12 @@ export const OfficialNews: React.FC<OfficialNewsProps> = ({ showAll = false }) =
               <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                 Updated on GOV.UK {formatDate(rule.date)}
               </p>
+              {rule.explanation ? (
+                <ExplanationDetails
+                  explanation={rule.explanation}
+                  isSample={rule.explanationIsSample}
+                />
+              ) : null}
             </li>
           ))}
         </ul>
@@ -187,6 +266,12 @@ export const OfficialNews: React.FC<OfficialNewsProps> = ({ showAll = false }) =
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed break-words">
                   {item.summary}
                 </p>
+              ) : null}
+              {item.explanation ? (
+                <ExplanationDetails
+                  explanation={item.explanation}
+                  isSample={item.explanationIsSample}
+                />
               ) : null}
             </li>
           ))}

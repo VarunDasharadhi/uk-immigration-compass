@@ -1,16 +1,11 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const PORT = 3000;
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
   const isDev = mode === 'development';
   const isProd = mode === 'production';
-
-  if (!env.OPENROUTER_API_KEY) {
-    console.warn('⚠️  OPENROUTER_API_KEY not set. The app will run in mock-data mode. See .env.example.');
-  }
 
   return {
     base: '/',

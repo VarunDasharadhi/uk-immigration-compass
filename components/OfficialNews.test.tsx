@@ -61,7 +61,7 @@ test('test_4_page_shows_rules_and_news_with_dates_and_links_10_then_more', async
 
   expect(
     screen.getByText(
-      'Titles and summaries are copied word for word from GOV.UK. Read from GOV.UK at 06:05, 23 December 2026.',
+      'Titles and official summaries are copied word for word from GOV.UK. Read from GOV.UK at 06:05, 23 December 2026.',
       { normalizer: value => value.replace(/\s+/g, ' ').trim() }
     )
   ).toBeInTheDocument();

@@ -377,8 +377,6 @@ test('test_7_feed_getters_never_fetch', async () => {
     ageMs: jest.fn().mockReturnValue(Infinity),
     getRedisClient: jest.fn().mockReturnValue(null),
   }));
-  process.env.GEMINI_API_KEY_PAID = 'test-key';
-  process.env.GEMINI_API_KEY = 'test-key';
   const fetchSpy = jest.fn();
   global.fetch = fetchSpy as unknown as typeof fetch;
   const aiService = await import('./aiService.js');
@@ -408,6 +406,9 @@ test('test_8_preview_cache_read_only', async () => {
   expect(mockRedisClient.set).not.toHaveBeenCalled();
   expect(mockRedisClient.pipeline).not.toHaveBeenCalled();
   expect(await cache.get('remote')).toEqual({ from: 'redis' });
+  expect(mockRedisClient.get).toHaveBeenCalledWith('remote');
+  mockRedisClient.get.mockClear();
+  expect(await cache.getFresh('remote')).toEqual({ from: 'redis' });
   expect(mockRedisClient.get).toHaveBeenCalledWith('remote');
 
   freshModules();

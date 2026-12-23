@@ -82,6 +82,10 @@ export const PrivacyPolicy: React.FC = () => {
             asks our server, not GOV.UK. These are public datasets; we don't add any personal
             data from visitors into these sources.
           </p>
+          <p>
+            Where a plain English summary is shown, public GOV.UK text was sent to Anthropic, an
+            AI company, to write it. No visitor data is sent.
+          </p>
         </Section>
 
         <Section title="Changes to this policy">

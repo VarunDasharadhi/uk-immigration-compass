@@ -39,6 +39,9 @@ export const TermsOfService: React.FC = () => {
             matters to your case, application, or visa directly with the GOV.UK website, UK
             Parliament, or a qualified immigration solicitor before relying on it.
           </p>
+          <p>
+            Plain English summaries of GOV.UK documents are written by AI and can be wrong.
+          </p>
         </Section>
 
         <Section title="Accuracy of information">

@@ -14,7 +14,7 @@ import compression from 'compression';
 import * as aiService from './services/aiService.js';
 import * as companiesHouse from './services/companiesHouse.js';
 import * as alerts from './services/alerts.js';
-import * as govuk from './services/govuk.js';
+import * as newsWithExplanations from './services/newsWithExplanations.js';
 import { queryDirectory, isValidIndustryId } from './services/sponsorDirectory.js';
 
 const serverFile = fileURLToPath(import.meta.url);
@@ -45,8 +45,6 @@ app.use((req, res, next) => {
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
-    model: process.env.OPENROUTER_MODEL || 'google/gemini-2.5-flash',
-    hasApiKey: Boolean(process.env.OPENROUTER_API_KEY),
     env: NODE_ENV,
     ts: new Date().toISOString(),
   });
@@ -54,7 +52,7 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/updates', async (_req, res) => {
   try {
-    const data = await govuk.fetchOfficialNews();
+    const data = await newsWithExplanations.fetchNewsWithExplanations();
     res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
     res.status(200).json(data);
   } catch (err) {
@@ -233,7 +231,6 @@ import('./services/industryMapRefresh.js')
 if (!process.env.VERCEL) {
   app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
-    console.log(`API key configured: ${Boolean(process.env.OPENROUTER_API_KEY)}`);
   });
 }
 

@@ -90,6 +90,20 @@ export async function get(key: string): Promise<any | undefined> {
   return undefined;
 }
 
+export async function getFresh(key: string): Promise<any | undefined> {
+  if (!redis) return store.get(key)?.data;
+  try {
+    const raw = await redis.get<string>(key);
+    if (!raw) return undefined;
+    const parsed: CacheEntry = typeof raw === 'string' ? JSON.parse(raw) : raw as CacheEntry;
+    store.set(key, parsed);
+    return parsed.data;
+  } catch (err) {
+    console.error('[Cache] Redis getFresh failed:', err);
+    return store.get(key)?.data;
+  }
+}
+
 export function has(key: string): boolean {
   return store.has(key);
 }
