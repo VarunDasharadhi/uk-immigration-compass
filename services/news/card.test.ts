@@ -420,3 +420,18 @@ test('test_3_joined_quote_and_extra_full_stop_checks', () => {
     'The rule starts on 5 March 2026 for all applicants.'
   );
 });
+
+it('badges a news page by what it reports: done, planned or neither', () => {
+  const news = (text: string) =>
+    statusOf(
+      makeCard({
+        sources: [makeSource({ unitKey: 'news-9', kind: 'news', published: '2026-12-03' })],
+        dates: [],
+        whatChanges: [{ text, quote: text }],
+      }),
+      '2026-12-23'
+    );
+  expect(news('The Home Office has revoked the licence of the university.')).toBe('Active');
+  expect(news('The government will introduce digital ID.')).toBe('Proposed');
+  expect(news('Arrests rose over the year.')).toBe('Discussion');
+});

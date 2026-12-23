@@ -355,6 +355,9 @@ function newestOfKinds(sources: CardSource[], kinds: CardSource['kind'][]): Card
   return undefined;
 }
 
+const DONE_WORDS = /\b(has|have) (now )?(been )?(revoked|suspended|reopened|opened|removed|blocked|closed)\b|\b(is|are) (now )?(suspended|blocked|barred)\b/i;
+const PLAN_WORDS = /\b(will|would|plans?|planned|propose[ds]?|announced|consult\w*|bill)\b/i;
+
 export function statusOf(card: StoredCard, today: string): Status {
   const sources = Array.isArray(card.sources) ? card.sources : [];
   const dates = Array.isArray(card.dates) ? card.dates : [];
@@ -386,6 +389,12 @@ export function statusOf(card: StoredCard, today: string): Status {
     const newest = sources.length > 0 ? sources[sources.length - 1] : undefined;
     if (newest && newest.kind === 'statement') return 'Discussion';
     return 'Unknown';
+  }
+  // A news page can report a finished action, a plan, or neither.
+  if (sources.every(source => source.kind === 'news')) {
+    const words = whatChanges.map(point => point.text).join(' ');
+    if (DONE_WORDS.test(words)) return 'Active';
+    if (!PLAN_WORDS.test(words)) return 'Discussion';
   }
   return 'Proposed';
 }
