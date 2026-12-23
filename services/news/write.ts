@@ -1,17 +1,13 @@
 import { checkDraft, parseDraft } from './card.js';
 import type { Draft } from './card.js';
-import { askModel, hasKey } from './models.js';
+import { checkerChain, writerChain } from './chains.js';
+import { askModel, ModelError } from './models.js';
 import type { ModelId } from './models.js';
 import { officialStart } from './officialStart.js';
 import { CHECK_PROMPT, DRAFT_PROMPT } from './prompts.js';
 import type { CardDate, ChangeUnit, Point } from './types.js';
 
 export type Ask = typeof askModel;
-
-// Free writers were tested on 23 December 2026 and let wrong claims through. The checker is always a different model from the writer.
-export const WRITERS: { writer: ModelId; checker: ModelId }[] = [
-  { writer: 'claude-sonnet-5-6', checker: 'claude-haiku-5-5' },
-];
 
 const MAX_INPUT_CHARACTERS = 60_000;
 const QUOTE_JOIN = /\[\s*(?:\.\.\.|\u2026)\s*\]/;
@@ -164,12 +160,12 @@ function parseCheckerVerdicts(
 }
 
 async function fromWriter(
-  entry: { writer: ModelId; checker: ModelId },
+  writer: ModelId,
   units: ChangeUnit[],
   ask: Ask
 ): Promise<Draft | null> {
   const texts = textBlock(units);
-  const reply = await ask(entry.writer, {
+  const reply = await ask(writer, {
     system: DRAFT_PROMPT,
     user: texts,
     schema: DRAFT_SCHEMA,
@@ -234,19 +230,39 @@ async function fromWriter(
   const cardBlock = `<card>\n${lines
     .map(line => `${line.id}: ${line.text}`)
     .join('\n')}\n</card>`;
-  const checkerReply = await ask(entry.checker, {
-    system: CHECK_PROMPT,
-    user: `${texts}\n\n${cardBlock}`,
-    schema: CHECK_SCHEMA,
-    effort: 'medium',
-  });
-  const verdicts = parseCheckerVerdicts(
-    checkerReply,
-    lines.map(line => line.id)
-  );
+  const checkers = checkerChain().filter(checker => checker !== writer);
+  if (checkers.length === 0) return null;
+
+  let verdicts: Map<string, 'ok' | 'bad'> | null = null;
+  // Kept so that a cap or rate limit on the last checker stops the run instead of counting as a bad card.
+  let lastError: ModelError | null = null;
+  for (const checker of checkers) {
+    lastError = null;
+    let checkerReply: unknown;
+    try {
+      checkerReply = await ask(checker, {
+        system: CHECK_PROMPT,
+        user: `${texts}\n\n${cardBlock}`,
+        schema: CHECK_SCHEMA,
+        effort: 'medium',
+      });
+    } catch (err) {
+      if (!(err instanceof ModelError)) throw err;
+      lastError = err;
+      continue;
+    }
+    const parsedVerdicts = parseCheckerVerdicts(
+      checkerReply,
+      lines.map(line => line.id)
+    );
+    if (!parsedVerdicts) continue;
+    verdicts = parsedVerdicts;
+    break;
+  }
+  if (!verdicts && lastError) throw lastError;
   if (!verdicts) return null;
 
-  const isOk = (line: LineRef): boolean => verdicts.get(line.id) === 'ok';
+  const isOk = (line: LineRef): boolean => verdicts!.get(line.id) === 'ok';
   const headlineOk = isOk(headlineLine);
   const keptWhat = draft.whatChanges.filter((_, index) =>
     isOk(lines.find(line => line.type === 'what' && line.index === index) as LineRef)
@@ -276,7 +292,9 @@ async function fromWriter(
 }
 
 export function writerReady(): boolean {
-  return WRITERS.some(entry => hasKey(entry.writer) && hasKey(entry.checker));
+  const writers = writerChain();
+  const checkers = checkerChain();
+  return writers.some(writer => checkers.some(checker => checker !== writer));
 }
 
 export async function writeCard(
@@ -290,11 +308,16 @@ export async function writeCard(
   );
   if (total > MAX_INPUT_CHARACTERS) return null;
 
-  const needsKeys = ask === askModel;
-  for (const entry of WRITERS) {
-    if (needsKeys && (!hasKey(entry.writer) || !hasKey(entry.checker))) continue;
-    const draft = await fromWriter(entry, units, ask);
-    if (draft) return { draft, writer: entry.writer };
+  const chain = writerChain();
+  for (let index = 0; index < chain.length; index += 1) {
+    const writer = chain[index];
+    try {
+      const draft = await fromWriter(writer, units, ask);
+      if (draft) return { draft, writer };
+    } catch (err) {
+      if (!(err instanceof ModelError)) throw err;
+      if (writer === 'claude-sonnet-5-6' && index === chain.length - 1) throw err;
+    }
   }
   return null;
 }

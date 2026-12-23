@@ -1,5 +1,36 @@
 import React from 'react';
 import { ShieldCheck } from 'lucide-react';
+import newsModels from '../data/news-models.json';
+
+const OPENROUTER_IDS = new Set([
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'z-ai/glm-5.3:free',
+  'google/gemma-4-26b-a4b-it:free',
+]);
+
+function listedModelIds(): string[] {
+  const config = newsModels as { freeWriters?: unknown; freeCheckers?: unknown };
+  const writers = Array.isArray(config.freeWriters) ? config.freeWriters : [];
+  const checkers = Array.isArray(config.freeCheckers) ? config.freeCheckers : [];
+  return [...writers, ...checkers].filter((id): id is string => typeof id === 'string');
+}
+
+function newsSentence(): string {
+  const listed = listedModelIds();
+  const cloudflare = listed.some(id => id.startsWith('@cf/'));
+  const openRouter = listed.some(id => OPENROUTER_IDS.has(id));
+  if (!cloudflare && !openRouter) {
+    return 'Public GOV.UK text is sent to Anthropic, an AI company, to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent.';
+  }
+  const names = ['Anthropic'];
+  if (cloudflare) names.push('Cloudflare');
+  if (openRouter) names.push('OpenRouter');
+  const joined =
+    names.length === 2
+      ? `${names[0]} and ${names[1]}`
+      : `${names[0]}, ${names[1]} and ${names[2]}`;
+  return `Public GOV.UK text is sent to ${joined} to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent.`;
+}
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <section className="mb-10">
@@ -81,11 +112,7 @@ export const PrivacyPolicy: React.FC = () => {
             Immigration Rules changes are read from GOV.UK every night by our server. These are
             public datasets; we don't add any personal data from visitors into these sources.
           </p>
-          <p>
-            Public GOV.UK text is sent to Anthropic, an AI company, to write the plain English
-            summaries, check them and spot two pages about the same change. No visitor data is
-            sent.
-          </p>
+          <p>{newsSentence()}</p>
         </Section>
 
         <Section title="Changes to this policy">

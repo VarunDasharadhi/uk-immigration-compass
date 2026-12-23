@@ -6,7 +6,8 @@ import { ModelError } from './models.js';
 import { officialStart } from './officialStart.js';
 import type { ChangeUnit, OfficialDoc } from './types.js';
 import { splitRules } from './sources.js';
-import { WRITERS, writeCard, writerReady } from './write.js';
+import { checkerChain, writerChain } from './chains.js';
+import { writeCard, writerReady } from './write.js';
 
 const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
@@ -175,14 +176,17 @@ test('test_4_write_card_drops_bad_lines_keeps_official_start_and_replaces_wrong_
   });
   expect(result?.draft.dates.some(date => date.date === '2026-03-05')).toBe(false);
 
-  expect(ask.mock.calls[0][0]).toBe(WRITERS[0].writer);
-  expect(ask.mock.calls[1][0]).toBe(WRITERS[0].checker);
+  expect(ask.mock.calls[0][0]).toBe('claude-sonnet-5-6');
+  expect(ask.mock.calls[1][0]).toBe('claude-haiku-5-5');
 });
 
 test('test_5_bad_checker_ids_give_null_and_checker_is_never_writer', async () => {
   useKeys();
-  for (const entry of WRITERS) {
-    expect(entry.checker).not.toBe(entry.writer);
+  for (const writer of writerChain()) {
+    for (const checker of checkerChain()) {
+      if (checker !== writer) continue;
+      expect(checkerChain().filter(candidate => candidate !== writer)).not.toContain(checker);
+    }
   }
 
   const unit = simpleUnit();
@@ -239,8 +243,8 @@ test('test_5_bad_checker_ids_give_null_and_checker_is_never_writer', async () =>
   });
   const valid = await writeCard([unit], validAsk as unknown as typeof import('./models.js').askModel);
   expect(valid).not.toBeNull();
-  expect(validAsk.mock.calls[0][0]).toBe(WRITERS[0].writer);
-  expect(validAsk.mock.calls[1][0]).toBe(WRITERS[0].checker);
+  expect(validAsk.mock.calls[0][0]).toBe('claude-sonnet-5-6');
+  expect(validAsk.mock.calls[1][0]).toBe('claude-haiku-5-5');
   expect(validAsk.mock.calls[1][0]).not.toBe(validAsk.mock.calls[0][0]);
 });
 

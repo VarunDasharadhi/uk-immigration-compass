@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AskRequest, ModelId } from '../services/news/models.js';
-import { ModelError } from '../services/news/models.js';
+import { ModelError, setAskDirMode } from '../services/news/models.js';
 import {
   consumeRateLimitRetryAfterMs,
   processDocuments,
@@ -205,7 +205,7 @@ export async function runFillArchive(options: FillRunOptions = {}): Promise<Fill
     writeCard: units => (ask ? defaultWriteCard(units, ask) : defaultWriteCard(units)),
     findSame: (unit, cards) =>
       ask ? defaultFindSame(unit, cards, ask) : defaultFindSame(unit, cards),
-    writerReady: ask ? () => true : defaultWriterReady,
+    writerReady: defaultWriterReady,
     now,
   };
 
@@ -222,28 +222,33 @@ export async function runFillArchive(options: FillRunOptions = {}): Promise<Fill
     retries: 0,
   };
 
-  while (true) {
-    const result = await processDocuments({
-      since: args.since,
-      store,
-      state,
-      save,
-      deps,
-      budget: { deadlineMs: Number.POSITIVE_INFINITY, maxUnits: args.maxUnits },
-    });
-    total.added += result.added;
-    total.merged += result.merged;
-    total.written += result.written;
-    total.held += result.held;
-    total.skipped = result.skipped;
+  if (ask) setAskDirMode(true);
+  try {
+    while (true) {
+      const result = await processDocuments({
+        since: args.since,
+        store,
+        state,
+        save,
+        deps,
+        budget: { deadlineMs: Number.POSITIVE_INFINITY, maxUnits: args.maxUnits },
+      });
+      total.added += result.added;
+      total.merged += result.merged;
+      total.written += result.written;
+      total.held += result.held;
+      total.skipped = result.skipped;
 
-    if (result.skipped === 'rate-limit' && total.retries < 20) {
-      const retryAfterMs = consumeRateLimitRetryAfterMs();
-      total.retries += 1;
-      await sleep(Math.max(retryAfterMs ?? 0, 60_000));
-      continue;
+      if (result.skipped === 'rate-limit' && total.retries < 20) {
+        const retryAfterMs = consumeRateLimitRetryAfterMs();
+        total.retries += 1;
+        await sleep(Math.max(retryAfterMs ?? 0, 60_000));
+        continue;
+      }
+      break;
     }
-    break;
+  } finally {
+    if (ask) setAskDirMode(false);
   }
 
   console.log(

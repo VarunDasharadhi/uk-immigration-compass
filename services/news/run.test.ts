@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import fs from 'fs';
 import path from 'path';
+import modelsConfig from '../../data/news-models.json';
 import { ModelError, askModel } from './models.js';
 import { officialStart } from './officialStart.js';
 import { cardIdFor, consumeRateLimitRetryAfterMs, processDocuments, runNews } from './run.js';
@@ -16,6 +17,11 @@ import type {
   OfficialDoc,
   StoredCard,
 } from './types.js';
+
+jest.mock('../../data/news-models.json', () => ({
+  __esModule: true,
+  default: { freeWriters: [] as string[], freeCheckers: [] as string[], claudeWriter: true },
+}));
 
 jest.mock('./models.js', () => {
   const actual = jest.requireActual('./models.js');
@@ -772,4 +778,65 @@ test('test_11_spend_caps_stop_writing_and_counter_errors_prevent_calls', async (
   const writeCounterError = await runNews();
   expect(writeCounterError.skipped).toBe('cap');
   expect(writeCardMock).not.toHaveBeenCalled();
+});
+
+test('test_7_free_calls_do_not_count_against_caps_and_a_free_rate_limit_does_not_stop_the_run', async () => {
+  const config = modelsConfig as unknown as {
+    freeWriters: string[];
+    freeCheckers: string[];
+    claudeWriter: boolean;
+  };
+  const QWEN = '@cf/qwen/qwen3.8-27b';
+  const CF_GEMMA = '@cf/google/gemma-4-26b-a4b-it';
+  config.freeWriters = [QWEN];
+  config.freeCheckers = [CF_GEMMA];
+  config.claudeWriter = true;
+  try {
+    let redis = defaultRunNewsCache();
+    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+    process.env.CLOUDFLARE_AI_TOKEN = 'test-token';
+    const incrby = jest.fn(async () => 61);
+    redis.incrby.mockImplementation(incrby);
+    const doc = makeDoc();
+    const unit = makeUnit(doc);
+    listDocumentsMock.mockResolvedValue([doc]);
+    fetchUnitsMock.mockResolvedValue([unit]);
+    writerReadyMock.mockReturnValue(true);
+    findSameMock.mockResolvedValue({ result: 'new' });
+    askModelMock.mockResolvedValue({ ok: true });
+    writeCardMock.mockImplementation(async (_units: ChangeUnit[], ask: any) => {
+      await ask(QWEN, { system: 's', user: 'u', schema: {}, effort: 'low' });
+      await ask(CF_GEMMA, { system: 's', user: 'u', schema: {}, effort: 'low' });
+      return makeWriteResult();
+    });
+    const freeRun = await runNews();
+    expect(freeRun.skipped).toBeNull();
+    expect(freeRun.written).toBe(1);
+    expect(askModelMock).toHaveBeenCalledTimes(2);
+    expect(incrby).not.toHaveBeenCalled();
+
+    redis = defaultRunNewsCache();
+    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+    process.env.CLOUDFLARE_AI_TOKEN = 'test-token';
+    const limitedIncrby = jest.fn(async () => 1);
+    redis.incrby.mockImplementation(limitedIncrby);
+    listDocumentsMock.mockResolvedValue([doc]);
+    fetchUnitsMock.mockResolvedValue([unit]);
+    writerReadyMock.mockReturnValue(true);
+    findSameMock.mockResolvedValue({ result: 'new' });
+    askModelMock.mockRejectedValue(new ModelError('rate-limit', 'rate-limit: 429', 1000));
+    writeCardMock.mockImplementation(async (_units: ChangeUnit[], ask: any) => {
+      await ask(QWEN, { system: 's', user: 'u', schema: {}, effort: 'low' });
+      return makeWriteResult();
+    });
+    const limitedRun = await runNews();
+    expect(limitedRun.skipped).toBeNull();
+    expect(limitedRun.added).toBe(1);
+    expect(askModelMock).toHaveBeenCalledTimes(1);
+    expect(limitedIncrby).not.toHaveBeenCalled();
+  } finally {
+    config.freeWriters = [];
+    config.freeCheckers = [];
+    config.claudeWriter = true;
+  }
 });

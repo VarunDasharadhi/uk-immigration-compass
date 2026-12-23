@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import * as cache from '../cache.js';
 import { normalizeCategory } from '../../utils/newsParsing.js';
 import type { Draft } from './card.js';
+import { checkerChain, writerChain } from './chains.js';
 import { officialStart } from './officialStart.js';
 import { ModelError, askModel } from './models.js';
 import type { AskRequest, ModelId } from './models.js';
@@ -836,7 +837,7 @@ export async function runNews(): Promise<RunCounts> {
 
   const redis = cache.getRedisClient();
   if (!redis) return empty('no-redis');
-  if (!process.env.ANTHROPIC_API_KEY) return empty('no-key');
+  if (writerChain().length === 0 && checkerChain().length === 0) return empty('no-key');
 
   let loaded;
   try {
@@ -860,7 +861,10 @@ export async function runNews(): Promise<RunCounts> {
     return count;
   }
 
+  const freeWriterOn = writerChain().some(model => model !== 'claude-sonnet-5-6');
+
   const beforeWriting = async (): Promise<boolean> => {
+    if (freeWriterOn) return true;
     try {
       const count = await bump(writeKey);
       return count <= MONTHLY_WRITE_CAP;
@@ -871,6 +875,18 @@ export async function runNews(): Promise<RunCounts> {
   };
 
   const countedAsk = async (model: ModelId, request: AskRequest): Promise<unknown | null> => {
+    if (model === 'claude-sonnet-5-6' && freeWriterOn) {
+      let count: number;
+      try {
+        count = await bump(writeKey);
+      } catch (err) {
+        console.error('[NewsRun] Write counter failed:', err);
+        throw new ModelError('cap', 'cap: write counter failed');
+      }
+      if (count > MONTHLY_WRITE_CAP) {
+        throw new ModelError('cap', 'cap: monthly write cap');
+      }
+    }
     if (model === 'claude-haiku-5-5') {
       let count: number;
       try {
@@ -883,7 +899,19 @@ export async function runNews(): Promise<RunCounts> {
         throw new ModelError('cap', 'cap: monthly check cap');
       }
     }
-    return await askModel(model, request);
+    try {
+      return await askModel(model, request);
+    } catch (err) {
+      if (
+        err instanceof ModelError &&
+        err.kind === 'rate-limit' &&
+        model !== 'claude-sonnet-5-6' &&
+        model !== 'claude-haiku-5-5'
+      ) {
+        throw new ModelError('temporary', err.message, err.retryAfterMs);
+      }
+      throw err;
+    }
   };
 
   const store: CardStore = { cards: loaded.cards, checkedAt: loaded.checkedAt };

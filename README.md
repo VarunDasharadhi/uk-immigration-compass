@@ -12,7 +12,7 @@ It is not legal advice.
 
 ## Optional AI summaries
 
-The nightly job sends public GOV.UK text to Anthropic to write short plain English summaries, check them and spot two pages about the same change. It is off unless `ANTHROPIC_API_KEY` is set. Each point must quote the source, code checks the quote, a second model can only remove points, and monthly write and check caps apply. Summaries are labelled as AI written and can still be wrong.
+The nightly job sends public GOV.UK text to Anthropic to write short plain English summaries, check them and spot two pages about the same change. Claude is last in the model list and is the only model on until free models are switched on in `data/news-models.json`. A free model must pass the same test as before it is listed. Free models use Cloudflare Workers AI (`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN`) or OpenRouter (`OPENROUTER_API_KEY`), all optional. Each point must quote the source, code checks the quote, a second model can only remove points, and monthly write and check caps apply to Claude calls. Summaries are labelled as AI written and can still be wrong.
 
 ## Run locally
 

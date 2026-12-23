@@ -1,4 +1,6 @@
-import { askModel, hasKey, ModelError } from './models.js';
+import { checkerChain } from './chains.js';
+import { askModel, ModelError } from './models.js';
+import type { ModelId } from './models.js';
 import type { Ask } from './write.js';
 import { SAME_PROMPT } from './prompts.js';
 import type { ChangeUnit, StoredCard } from './types.js';
@@ -146,7 +148,7 @@ function sameAsOf(reply: unknown): string | null {
 
 function replyFor(
   ask: Ask,
-  model: 'claude-haiku-5-5',
+  model: ModelId,
   user: string
 ): Promise<unknown | null> {
   return ask(model, {
@@ -169,12 +171,35 @@ export async function findSame(
   const candidates = candidatesFor(unit, cards);
   if (candidates.length === 0) return { result: 'new' };
 
-  if (ask === askModel && !hasKey('claude-haiku-5-5')) {
+  const chain = checkerChain();
+  if (ask === askModel && chain.length === 0) {
     throw new ModelError('fatal', 'fatal: missing API key');
   }
 
-  const first = await replyFor(ask, 'claude-haiku-5-5', sameUser(unit, candidates));
-  const named = sameAsOf(first);
+  const user = sameUser(unit, candidates);
+  let answeredIndex = -1;
+  let answeredModel: ModelId | null = null;
+  let firstReply: unknown = null;
+
+  for (let index = 0; index < chain.length; index += 1) {
+    const model = chain[index];
+    let reply: unknown;
+    try {
+      reply = await replyFor(ask, model, user);
+    } catch (err) {
+      if (!(err instanceof ModelError)) throw err;
+      if (index === chain.length - 1) throw err;
+      continue;
+    }
+    if (sameAsOf(reply) === null) continue;
+    answeredIndex = index;
+    answeredModel = model;
+    firstReply = reply;
+    break;
+  }
+
+  if (answeredModel === null) return { result: 'unsure' };
+  const named = sameAsOf(firstReply);
   if (named === null) return { result: 'unsure' };
   if (named === 'none') return { result: 'new' };
 
@@ -182,8 +207,33 @@ export async function findSame(
   if (index < 0) return { result: 'unsure' };
 
   const subset = [candidates[index], ...candidates.slice(index + 1, index + 3)];
-  const second = await replyFor(ask, 'claude-haiku-5-5', sameUser(unit, subset));
-  const confirmed = sameAsOf(second);
+  const confirmers: { model: ModelId; index: number }[] = [];
+  for (let next = answeredIndex + 1; next < chain.length; next += 1) {
+    if (chain[next] !== answeredModel) {
+      confirmers.push({ model: chain[next], index: next });
+    }
+  }
+  if (confirmers.length === 0) {
+    confirmers.push({ model: answeredModel, index: answeredIndex });
+  }
+
+  const confirmUser = sameUser(unit, subset);
+  let confirmed: string | null = null;
+  for (const confirmer of confirmers) {
+    let reply: unknown;
+    try {
+      reply = await replyFor(ask, confirmer.model, confirmUser);
+    } catch (err) {
+      if (!(err instanceof ModelError)) throw err;
+      if (confirmer.index === chain.length - 1) throw err;
+      continue;
+    }
+    const value = sameAsOf(reply);
+    if (value === null) continue;
+    confirmed = value;
+    break;
+  }
+
   if (confirmed === null) return { result: 'unsure' };
   if (confirmed !== named) return { result: 'unsure' };
   return { result: 'same', cardId: named };
