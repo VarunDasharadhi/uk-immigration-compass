@@ -118,6 +118,13 @@ export interface SponsorChangeItem {
   date: string;
 }
 
+export interface SponsorMovements {
+  date: string;
+  addedTotal: number;
+  removedTotal: number;
+  items: SponsorChangeItem[];
+}
+
 export interface CompanyLookupResult {
   companiesHouseUrl: string | null;
   // Companies House allows up to 4 SIC codes per company; this holds every

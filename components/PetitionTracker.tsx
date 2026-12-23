@@ -110,7 +110,7 @@ export const PetitionTracker: React.FC = () => {
         badge={
           <>
             <ScrollText className="w-3.5 h-3.5" />
-            Parliament
+            Parliament Data
           </>
         }
       />
@@ -126,7 +126,9 @@ export const PetitionTracker: React.FC = () => {
                 </div>
                 <div>
                     <h3 className="font-bold text-slate-800 dark:text-slate-100">The Road to a Commons Debate</h3>
-                    <p className="text-xs text-slate-400 dark:text-slate-500">UK Parliament: every petition's journey, checkpoint by checkpoint</p>
+                    <p className="text-xs text-slate-400 dark:text-slate-500">{countDate
+                      ? `UK Parliament, counted ${countDate.display}: every petition's journey, checkpoint by checkpoint`
+                      : "UK Parliament: every petition's journey, checkpoint by checkpoint"}</p>
                 </div>
             </div>
             <div className="text-right flex-shrink-0">
@@ -248,16 +250,6 @@ export const PetitionTracker: React.FC = () => {
             {error}
           </div>
         )}
-        <div className="text-sm text-slate-600 dark:text-slate-400 space-y-1">
-          {countDate ? (
-            <>
-              <p>Signature counts as of {countDate.display}</p>
-              {countsAreOld && <p>These counts are more than two days old.</p>}
-            </>
-          ) : (
-            <p>We cannot say when these counts were taken.</p>
-          )}
-        </div>
         <div className="flex items-center justify-between mb-4">
              <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <span className="relative flex h-3 w-3">
@@ -266,7 +258,9 @@ export const PetitionTracker: React.FC = () => {
                 </span>
                 Trending Right Now
             </h3>
-            <span className="text-sm text-slate-500 dark:text-slate-400 hidden sm:block">From UK Parliament data</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400 hidden sm:block">
+              {countsAreOld ? 'From UK Parliament data, not updated lately' : 'Updated daily from UK Parliament data'}
+            </span>
         </div>
 
         {loading ? (

@@ -34,7 +34,7 @@ jest.mock('../services/apiClient', () => ({
       ],
       mapGeneratedAt: null,
     }),
-    fetchSponsorChanges: jest.fn().mockResolvedValue([]),
+    fetchSponsorChanges: jest.fn().mockResolvedValue({ date: '', addedTotal: 0, removedTotal: 0, items: [] }),
     lookupCompany: jest.fn().mockResolvedValue({ companiesHouseUrl: null, natureOfBusiness: null, registeredOfficeAddress: null }),
   },
 }));

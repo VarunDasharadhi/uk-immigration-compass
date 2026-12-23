@@ -90,7 +90,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-test('test_1_counts_date_shown_from_last_signature_history_entry', async () => {
+test('test_1_count_date_shows_in_subtitle_from_last_signature_history_entry', async () => {
   fetchPetitionsMock.mockResolvedValue(
     sampleResult([
       { date: '2026-12-20', total: 100 },
@@ -99,28 +99,40 @@ test('test_1_counts_date_shown_from_last_signature_history_entry', async () => {
   );
   render(<PetitionTracker />);
 
-  expect(await screen.findByText('Signature counts as of 23 December 2026')).toBeInTheDocument();
+  expect(
+    await screen.findByText(
+      "UK Parliament, counted 23 December 2026: every petition's journey, checkpoint by checkpoint"
+    )
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Signature counts as of/)).not.toBeInTheDocument();
+  expect(screen.getByText('Parliament Data')).toBeInTheDocument();
 });
 
-test('test_2_counts_older_than_two_days_says_so', async () => {
+test('test_2_old_counts_change_the_right_hand_line', async () => {
   const threeDaysAgo = dayString(3);
   fetchPetitionsMock.mockResolvedValue(sampleResult([{ date: threeDaysAgo, total: 200 }]));
   render(<PetitionTracker />);
 
   expect(
-    await screen.findByText('These counts are more than two days old.')
+    await screen.findByText('From UK Parliament data, not updated lately')
   ).toBeInTheDocument();
-  expect(screen.getByText(/Signature counts as of/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/^UK Parliament, counted .+: every petition's journey, checkpoint by checkpoint$/)
+  ).toBeInTheDocument();
 });
 
-test('test_3_no_counts_date_says_so', async () => {
+test('test_3_no_count_date_uses_plain_subtitle_and_no_old_warning', async () => {
   fetchPetitionsMock.mockResolvedValue(sampleResult([]));
   render(<PetitionTracker />);
 
   expect(
-    await screen.findByText('We cannot say when these counts were taken.')
+    await screen.findByText(
+      "UK Parliament: every petition's journey, checkpoint by checkpoint"
+    )
   ).toBeInTheDocument();
+  expect(screen.queryByText(/counted/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Signature counts as of/)).not.toBeInTheDocument();
+  expect(screen.getByText('Updated daily from UK Parliament data')).toBeInTheDocument();
 });
 
 test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
@@ -140,7 +152,7 @@ test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
 
   const petitions = await renderAppAt('/#/petitions');
   await waitFor(() => {
-    expect(screen.getByText(/Signature counts as of/)).toBeInTheDocument();
+    expect(screen.getByText(/every petition's journey/)).toBeInTheDocument();
   });
   expect(petitions.container.textContent || '').not.toMatch(/\blive\b/i);
   expect(document.title).not.toMatch(/\blive\b/i);

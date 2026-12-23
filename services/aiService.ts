@@ -3,9 +3,10 @@
  * Sponsor register, historical ledger and petitions services.
  */
 
-import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, SponsorChangeItem, SponsorCandidate, PetitionItem, PetitionsResult, PetitionSignatureSnapshot } from '../types.js';
+import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, SponsorChangeItem, SponsorCandidate, SponsorMovements, PetitionItem, PetitionsResult, PetitionSignatureSnapshot } from '../types.js';
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
+import { legalName, LegalName } from '../utils/legalName.js';
 
 export { canonicalName };
 
@@ -134,7 +135,7 @@ async function loadSponsorRegister(): Promise<boolean> {
   console.log(`[Register] Loaded ${workerRegister.length} licensed sponsors`);
   // The sidebar's added/removed list is derived from this register, so drop
   // the shared copy and let the next request recompute it from fresh data.
-  recentChangesCache = null;
+  recentMovementsCache = null;
   await invalidateRecentSponsorChanges();
   return true;
 }
@@ -186,9 +187,10 @@ function levenshteinDistance(a: string, b: string): number {
   return prev[bl];
 }
 
-// High-confidence match: the query and the register entry are the same name,
-// differing only in formatting, punctuation, or a legal suffix (Ltd/LLP/plc).
-// Safe to treat as the same legal entity.
+// High-confidence match: the query has to identify one legal entity. The raw
+// case-insensitive name wins first (as before), then legalName identity
+// (base plus legal form) replaces the old canonicalName comparison so
+// meaningful words like "services" and "consulting" are never discarded.
 //
 // The CSV has one row per (organisation, route) pair — 10.6% of companies
 // sponsor under more than one route and so appear as multiple rows with the
@@ -196,26 +198,72 @@ function levenshteinDistance(a: string, b: string): number {
 // Worker, Graduate Trainee, and Senior/Specialist Worker). Returns every row
 // for the matched company, not just the first, so none of its routes get
 // silently dropped.
-function searchRegisterExact(name: string): RegisterEntry[] | null {
-  if (workerRegister.length === 0) return null;
-  const q = name.toLowerCase().trim();
-  const qNorm = canonicalName(name);
+interface ExactSponsorMatch {
+  kind: 'licensed' | 'ambiguous' | 'trade';
+  entries: RegisterEntry[];
+  note?: string;
+}
 
-  // 1. Exact match
-  const exact = workerRegister.find(e => e.name.toLowerCase() === q);
-  if (exact) {
-    return workerRegister.filter(e => e.name.toLowerCase() === exact.name.toLowerCase());
+function matchesLegalQuery(q: LegalName, e: LegalName): boolean {
+  if (!q.base || q.base !== e.base) return false;
+  if (q.form) return e.form === q.form;
+  return true;
+}
+
+function matchesTradeQuery(q: LegalName, e: LegalName): boolean {
+  if (!e.trade) return false;
+  return matchesLegalQuery(q, legalName(e.trade));
+}
+
+function distinctEntriesByName(entries: RegisterEntry[]): RegisterEntry[] {
+  const seen = new Set<string>();
+  const result: RegisterEntry[] = [];
+  for (const e of entries) {
+    const key = e.name.toLowerCase().trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(e);
+  }
+  return result;
+}
+
+function searchRegisterExact(name: string): ExactSponsorMatch | null {
+  if (workerRegister.length === 0) return null;
+  const qRaw = name.toLowerCase().trim();
+  const rawMatches = workerRegister.filter(e => e.name.toLowerCase().trim() === qRaw);
+  if (rawMatches.length > 0) {
+    return { kind: 'licensed', entries: rawMatches };
   }
 
-  // 2. Normalised exact (ignore Ltd/LLP/plc suffixes and punctuation). Once
-  // the matching company is identified, group its rows by its own exact name
-  // — not by canonical form — so we don't accidentally merge a different
-  // company that happens to canonicalise the same way after suffix-stripping.
-  if (qNorm.length > 1) {
-    const norm = workerRegister.find(e => canonicalName(e.name) === qNorm);
-    if (norm) {
-      return workerRegister.filter(e => e.name.toLowerCase() === norm.name.toLowerCase());
+  const q = legalName(name);
+  if (!q.base) return null;
+
+  const matches = workerRegister.filter(e => matchesLegalQuery(q, legalName(e.name)));
+  if (matches.length > 0) {
+    const forms = new Set<string>();
+    for (const e of matches) {
+      const ln = legalName(e.name);
+      if (ln.form) forms.add(ln.form);
     }
+    // A bare name next to a Ltd/LLP/plc one may be a different body, even in one town.
+    let ambiguous = forms.size > 1 || (forms.size === 1 && matches.some(e => !legalName(e.name).form));
+    const rawNames = new Set(matches.map(e => e.name.toLowerCase().trim()));
+    const towns = new Set(matches.map(e => (e.town || '').trim().toLowerCase()));
+    if (!ambiguous && rawNames.size > 1 && towns.size > 1) ambiguous = true;
+
+    if (ambiguous) {
+      return {
+        kind: 'ambiguous',
+        entries: distinctEntriesByName(matches),
+        note: 'We are not sure which company is meant. Choose the company you intended from the matches below.',
+      };
+    }
+    return { kind: 'licensed', entries: matches };
+  }
+
+  const tradeMatches = workerRegister.filter(e => matchesTradeQuery(q, legalName(e.name)));
+  if (tradeMatches.length > 0) {
+    return { kind: 'trade', entries: distinctEntriesByName(tradeMatches) };
   }
 
   return null;
@@ -385,14 +433,83 @@ function searchRegisterCandidates(name: string, limit: number = 5): SponsorCandi
 // Search terms broad enough to surface the real highest-signature immigration
 // petitions (e.g. asylum/deportation petitions routinely outrank anything
 // matching just "immigration"), deduped by petition id across terms below.
-const PETITION_SEARCH_TERMS = ['immigration', 'visa', 'asylum', 'ILR', 'deportation'];
+const PETITION_SEARCH_TERMS = [
+  'immigration', 'visa', 'asylum', 'ILR', 'deportation', 'migration', 'migrant',
+  'refugee', 'settlement', 'citizenship', 'leave to remain', 'long residence',
+  'small boats', 'youth mobility', 'foreign', 'skilled worker',
+  'bringing dependants', 'care workers', 'youth experience', 'spouse',
+];
 
-// Applied to the petition's title only (not its background text) — titles
+// Applied to the petition's title only (not its background text): titles
 // reliably state what the petition is actually about, while background text
 // can mention "immigration" in passing on totally unrelated petitions (e.g. a
 // petition about hate crime whose background blames "misinformation about
 // minorities and immigration").
-const PETITION_TITLE_RELEVANCE = /visa|immigrat|asylum|deport|migrant|\bILR\b|indefinite leave|settlement|refugee|sponsor|dependant|dependent|\bBNOs?\b|leave to remain|border control|foreign national/i;
+const PETITION_TITLE_RELEVANCE = new RegExp([
+  '\\bvisas?\\b',
+  '\\bimmigration\\b',
+  '\\bimmigrants?\\b',
+  '\\basylum\\b',
+  '\\bdeport\\w*\\b',
+  '\\bmigrants?\\b',
+  '\\bmigration\\b',
+  '\\bilr\\b',
+  '\\bindefinite leave\\b',
+  '\\bleave to remain\\b',
+  '\\bsettled status\\b',
+  '\\b(?:earned|permanent|ilr) settlement\\b',
+  '\\bsettlement (?:routes?|rules?|pathways?|eligibility|schemes?|status|requirements?)\\b',
+  '\\brefugees?\\b',
+  '\\bbnos?\\b',
+  '(?:^|[^A-Za-z0-9])bn\\(o\\)s?(?![A-Za-z0-9])',
+  '\\bborder (?:control|security|force)\\b',
+  '\\bforeign (?:nationals?|criminals?|offenders?)\\b',
+  '\\bsmall boats?\\b',
+  '\\bchannel crossings?\\b',
+  '\\blong residence\\b',
+  '\\byouth (?:mobility|experience|scheme)\\b',
+  '\\bspouse (?:visas?|income)\\b',
+  '\\bcitizenship pathway\\b',
+  '\\boverseas (?:care )?workers?\\b',
+  '\\bbritish citizenship\\b',
+  '\\bcitizenship (?:fees?|applications?|ceremon(?:y|ies))\\b',
+  '\\bnaturalisation\\b',
+  '\\bskilled workers?\\b',
+  '\\bwork permits?\\b',
+  '\\bsponsor(?:\'s)? licences?\\b',
+  '\\bbringing depend[ae]nts?\\b',
+].join('|'), 'i');
+
+const MAX_SUMMARY_LENGTH = 240;
+
+function summarizePetitionBackground(background: string): string {
+  const text = (background || '').replace(/\s+/g, ' ').trim();
+  if (text.length <= MAX_SUMMARY_LENGTH) return text;
+
+  const windowText = text.slice(0, MAX_SUMMARY_LENGTH);
+  let sentenceEnd = -1;
+  for (let i = 0; i < windowText.length; i++) {
+    const ch = windowText[i];
+    if (ch !== '.' && ch !== '!' && ch !== '?') continue;
+    const next = text[i + 1];
+    if (next && !/\s/.test(next)) continue;
+    if (ch === '.') {
+      const prev = text[i - 1] || '';
+      if (/\d/.test(prev) && /\d/.test(next)) continue;
+      const before = text.slice(Math.max(0, i - 3), i + 1).toLowerCase();
+      if (before === 'e.g.' || before === 'i.e.') continue;
+    }
+    const endLength = i + 1;
+    if (endLength >= 80 && endLength <= MAX_SUMMARY_LENGTH) {
+      sentenceEnd = endLength;
+    }
+  }
+  if (sentenceEnd !== -1) return text.slice(0, sentenceEnd).trimEnd();
+
+  const lastSpace = text.lastIndexOf(' ', MAX_SUMMARY_LENGTH - 1);
+  const cut = lastSpace > 0 ? lastSpace : MAX_SUMMARY_LENGTH - 1;
+  return `${text.slice(0, cut).trimEnd()}…`;
+}
 
 interface ParliamentPetitionAttributes {
   action: string;
@@ -405,10 +522,11 @@ interface ParliamentPetitionAttributes {
   response_threshold_reached_at: string | null;
 }
 
-// Parliament pages its JSON API at 25 results. Two pages per term keeps the
+// Parliament pages its JSON API at 25 results. Six pages per term keeps the
 // stored set effectively complete (top 100 across all search terms) without
 // letting a runaway link list stretch the nightly cron.
-const PETITION_MAX_PAGES = 2;
+const PETITION_MAX_PAGES = 6;
+const PETITION_FETCH_CONCURRENCY = 4;
 // Hard ceiling on what gets cached; the petitions page reveals these
 // progressively, so breadth costs the UI nothing.
 const MAX_STORED_PETITIONS = 100;
@@ -432,17 +550,20 @@ async function fetchPetitionsPage(url: string): Promise<{ items: { id: number; a
   }
 }
 
-async function fetchPetitionsForTerm(term: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; firstPageOk: boolean }> {
+async function fetchPetitionsForTerm(term: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; ok: boolean }> {
   const all: { id: number; attrs: ParliamentPetitionAttributes }[] = [];
-  let firstPageOk = false;
+  let ok = true;
   let url: string | null = `https://petition.parliament.uk/petitions.json?state=open&q=${encodeURIComponent(term)}`;
   for (let page = 0; url && page < PETITION_MAX_PAGES; page++) {
-    const { items, next, ok } = await fetchPetitionsPage(url);
-    if (page === 0) firstPageOk = ok;
-    all.push(...items);
-    url = next;
+    const pageResult = await fetchPetitionsPage(url);
+    if (!pageResult.ok) {
+      ok = false;
+      break;
+    }
+    all.push(...pageResult.items);
+    url = pageResult.next;
   }
-  return { items: all, firstPageOk };
+  return { items: all, ok };
 }
 
 function petitionStatus(attrs: ParliamentPetitionAttributes): string {
@@ -469,14 +590,18 @@ async function recordSignatureSnapshot(petitions: PetitionItem[]): Promise<Petit
 
 export async function refreshPetitions(): Promise<PetitionsResult> {
   const byId = new Map<number, ParliamentPetitionAttributes>();
-  // Terms are independent searches; fetching them concurrently keeps the
-  // nightly cron's worst case at one page-timeout deep instead of five.
-  const resultsPerTerm = await Promise.all(PETITION_SEARCH_TERMS.map(fetchPetitionsForTerm));
-  if (resultsPerTerm.some(results => !results.firstPageOk)) {
-    throw new Error('Parliament petitions request failed');
+  const resultsPerTerm: { items: { id: number; attrs: ParliamentPetitionAttributes }[]; ok: boolean }[] = [];
+  for (let i = 0; i < PETITION_SEARCH_TERMS.length; i += PETITION_FETCH_CONCURRENCY) {
+    const batch = PETITION_SEARCH_TERMS.slice(i, i + PETITION_FETCH_CONCURRENCY);
+    const batchResults = await Promise.all(batch.map(fetchPetitionsForTerm));
+    if (batchResults.some(result => !result.ok)) {
+      throw new Error('Parliament petitions request failed');
+    }
+    resultsPerTerm.push(...batchResults);
   }
   for (const { items } of resultsPerTerm) {
     for (const { id, attrs } of items) {
+      if (attrs.state !== 'open') continue;
       if (!PETITION_TITLE_RELEVANCE.test(attrs.action)) continue;
       if (!byId.has(id)) byId.set(id, attrs);
     }
@@ -489,7 +614,7 @@ export async function refreshPetitions(): Promise<PetitionsResult> {
   const petitions: PetitionItem[] = top.map(([id, attrs]) => ({
     id: `pet-${id}`,
     title: attrs.action.trim(),
-    summary: (attrs.background || '').trim().slice(0, 240),
+    summary: summarizePetitionBackground(attrs.background),
     signatures: attrs.signature_count,
     status: petitionStatus(attrs),
     isActive: true,
@@ -505,10 +630,10 @@ export async function refreshPetitions(): Promise<PetitionsResult> {
     sources: petitions.map(p => ({ web: { uri: p.url, title: p.title } })),
     signatureHistory,
   };
-  // v3: the payload shape is unchanged but the set grew from 6 petitions to
-  // the top 100; a version bump stops the stale 6-item v2 value hiding the
-  // fuller list until tomorrow's cron (see GOTCHAS.md).
-  await cache.set('petitions:v3', result);
+  // v4: broader searches, six pages per term, cleaner summaries and closed
+  // petitions dropped; the bump stops the stale v3 set from hiding the fuller
+  // list until tomorrow's cron (see GOTCHAS.md).
+  await cache.set('petitions:v4', result);
   console.log(`[Cache] Refreshed: petitions (${petitions.length} found)`);
   return result;
 }
@@ -527,7 +652,7 @@ export async function getUpdatesArchive(): Promise<NewsItem[]> {
 // Parliament's petitions API is public and needs no API key, unlike the other
 // feeds — so this has no MOCK/no-key fallback, just cache-then-refresh.
 export async function getPetitions(): Promise<PetitionsResult> {
-  const cached = await cache.get('petitions:v3');
+  const cached = await cache.get('petitions:v4');
   // Shape guard per the cached-value gotcha: never serve a value the client
   // can't render, refresh instead.
   if (cached && Array.isArray(cached.petitions)) return cached;
@@ -540,26 +665,35 @@ export async function getSponsorNews(): Promise<SponsorNewsItem[]> {
 
 // --- recent register movements (newest adds and removals from the ledger) ---
 
-let recentChangesCache: { at: number; items: SponsorChangeItem[] } | null = null;
+let recentMovementsCache: { at: number; data: SponsorMovements } | null = null;
 const RECENT_CHANGES_TTL_MS = 10 * 60 * 1000;
 // The in-process memo above dies with the instance, so a cold function pays
-// the full 676-bucket scan again. The result is only a dozen small items, so
-// it also lives in the shared Redis cache where every instance can read it in
-// one call. TTL is a safety net; the register refresh invalidates it outright.
-const RECENT_CHANGES_REDIS_KEY = 'sponsor-recent-changes:v1';
+// the full bucket scan again. The whole summary is small, so it also lives in
+// the shared Redis cache where every instance can read it in one call. TTL is
+// a safety net; the register refresh invalidates it outright.
+const RECENT_CHANGES_REDIS_KEY = 'sponsor-recent-changes:v2';
 const RECENT_CHANGES_REDIS_TTL_S = 12 * 60 * 60;
 
+function isSponsorMovementsValue(value: unknown): value is SponsorMovements {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.date === 'string' &&
+    typeof v.addedTotal === 'number' &&
+    typeof v.removedTotal === 'number' &&
+    Array.isArray(v.items)
+  );
+}
+
 /**
- * The most recently added and removed sponsors, computed from the same
- * historical ledger the licence-history view reads. Every company's records
- * are grouped and reduced to its latest genuine event, then the newest adds
- * and removals are returned. Computed at most once every 10 minutes per
- * instance, and shared across instances through Redis; the scan runs in memory
- * over buckets already primed by the nightly job.
+ * The latest UTC day with genuine sponsor-register movements, with true
+ * totals for that day and a deterministic 6-added + 6-removed selection for
+ * the sidebar. Computed at most once every 10 minutes per instance, and
+ * shared across instances through Redis; the scan reads only cached buckets.
  */
-export async function getRecentSponsorChanges(): Promise<SponsorChangeItem[]> {
-  if (recentChangesCache && Date.now() - recentChangesCache.at < RECENT_CHANGES_TTL_MS) {
-    return recentChangesCache.items;
+export async function getRecentSponsorMovements(): Promise<SponsorMovements> {
+  if (recentMovementsCache && Date.now() - recentMovementsCache.at < RECENT_CHANGES_TTL_MS) {
+    return recentMovementsCache.data;
   }
   const redis = cache.getRedisClient();
   if (redis) {
@@ -568,9 +702,9 @@ export async function getRecentSponsorChanges(): Promise<SponsorChangeItem[]> {
       // back as an object or a string depending on how it was written.
       const raw = await redis.get<string>(RECENT_CHANGES_REDIS_KEY);
       const parsed = typeof raw === 'string' ? (raw ? JSON.parse(raw) : null) : raw;
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        recentChangesCache = { at: Date.now(), items: parsed as SponsorChangeItem[] };
-        return recentChangesCache.items;
+      if (isSponsorMovementsValue(parsed)) {
+        recentMovementsCache = { at: Date.now(), data: parsed };
+        return parsed;
       }
     } catch (err) {
       // A shared-cache miss must never fail the request; fall through to the
@@ -580,53 +714,27 @@ export async function getRecentSponsorChanges(): Promise<SponsorChangeItem[]> {
   }
   await ensureSponsorDataLoaded();
 
-  const prefixes: string[] = [];
-  for (const a of 'abcdefghijklmnopqrstuvwxyz'.split('')) {
-    for (const b of 'abcdefghijklmnopqrstuvwxyz'.split('')) prefixes.push(a + b);
-  }
-
-  const latestByCanon = new Map<string, ExternalHistoryRecord>();
-  for (const prefix of prefixes) {
-    const records = await fetchHistoryBucket(prefix);
-    for (const r of records) {
-      const canon = canonicalName(r.data.company);
-      if (!canon) continue;
-      const existing = latestByCanon.get(canon);
-      if (!existing || new Date(r.date).getTime() > new Date(existing.date).getTime()) {
-        latestByCanon.set(canon, r);
-      }
-    }
-  }
-
-  const added: SponsorChangeItem[] = [];
-  const removed: SponsorChangeItem[] = [];
-  for (const r of latestByCanon.values()) {
-    if (r.type !== 'added' && r.type !== 'removed') continue;
-    const item: SponsorChangeItem = {
-      company: r.data.company,
-      town: r.data.city || '',
-      type: r.type,
-      date: r.date,
-    };
-    (r.type === 'added' ? added : removed).push(item);
-  }
-  added.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  removed.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-  const items = [...added.slice(0, 6), ...removed.slice(0, 6)];
-  recentChangesCache = { at: Date.now(), items };
+  const result = await computeRecentSponsorMovements();
+  // Never keep an empty summary: one failed register download would blank the sidebar for hours.
+  if (!result.date) return result;
+  recentMovementsCache = { at: Date.now(), data: result };
   if (redis) {
     try {
-      await redis.set(RECENT_CHANGES_REDIS_KEY, JSON.stringify(items), { ex: RECENT_CHANGES_REDIS_TTL_S });
+      await redis.set(RECENT_CHANGES_REDIS_KEY, JSON.stringify(result), { ex: RECENT_CHANGES_REDIS_TTL_S });
     } catch (err) {
       console.error('[SponsorChanges] Shared cache write failed:', err);
     }
   }
-  return items;
+  return result;
+}
+
+export async function getRecentSponsorChanges(): Promise<SponsorChangeItem[]> {
+  return (await getRecentSponsorMovements()).items;
 }
 
 /** Called after the register refresh so the sidebar never shows yesterday's ledger. */
 export async function invalidateRecentSponsorChanges(): Promise<void> {
+  recentMovementsCache = null;
   const redis = cache.getRedisClient();
   if (!redis) return;
   try {
@@ -682,12 +790,67 @@ interface ExternalHistoryRecord {
 
 const historyBucketCache = new Map<string, ExternalHistoryRecord[]>();
 
+const HISTORY_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const HISTORY_READ_BATCH_SIZE = 50;
+
+function allHistoryPrefixes(): string[] {
+  const chars = HISTORY_ALPHABET.split('');
+  const prefixes: string[] = [];
+  for (const a of chars) for (const b of chars) prefixes.push(a + b);
+  return prefixes;
+}
+
 // licensed-sponsors-uk.com (an independent tracker, not GOV.UK) buckets its
-// scraped register snapshots by the first two letters of the company name —
-// verified against several known companies (Deloitte -> de, Johnson -> jo).
+// scraped register snapshots by the first two alphanumeric characters of the
+// company name, letters or digits (Deloitte -> de, 3M -> 3m, 24 Store -> 24).
 function historyBucketKey(name: string): string | null {
-  const letters = name.toLowerCase().replace(/[^a-z]/g, '');
-  return letters.length >= 2 ? letters.slice(0, 2) : null;
+  const chars = String(name ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  return chars.length >= 2 ? chars.slice(0, 2) : null;
+}
+
+// A lookup checks both the name as written and the variant with/without a
+// leading "The" (the tracker may have filed either form in a different bucket).
+function historyBucketKeysForName(name: string): string[] {
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed) return [];
+  const keys: string[] = [];
+  const add = (candidate: string) => {
+    const key = historyBucketKey(candidate);
+    if (key && !keys.includes(key)) keys.push(key);
+  };
+  add(trimmed);
+  if (/^the\s+/i.test(trimmed)) add(trimmed.replace(/^the\s+/i, ''));
+  else add(`the ${trimmed}`);
+  return keys;
+}
+
+function isValidHistoryRecord(r: any): r is ExternalHistoryRecord {
+  return Boolean(
+    r &&
+    typeof r === 'object' &&
+    r.data &&
+    typeof r.data === 'object' &&
+    typeof r.data.company === 'string' &&
+    r.data.company.trim().length > 0
+  );
+}
+
+function dateMs(r: ExternalHistoryRecord): number {
+  const t = Date.parse(r.date);
+  return Number.isFinite(t) ? t : 0;
+}
+
+function recordDay(dateStr: string): string {
+  if (!dateStr) return '';
+  const trimmed = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const t = Date.parse(trimmed);
+  if (!Number.isFinite(t)) return '';
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 const HISTORY_PRIMED_MARKER = 'history-buckets-primed-at';
@@ -698,7 +861,10 @@ function parseHistoryText(text: string): ExternalHistoryRecord[] {
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    try { records.push(JSON.parse(trimmed)); } catch { /* skip malformed line */ }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isValidHistoryRecord(parsed)) records.push(parsed);
+    } catch { /* skip malformed line */ }
   }
   return records;
 }
@@ -709,8 +875,7 @@ interface BucketRefreshStats { changed: number; unchanged: number; }
 // never at search time. checkSponsor must never make a live network call.
 // Compares against what's already cached and only stashes the RAW TEXT into
 // `pendingWrites` (for a single bulk persist at the end of the batch) when the
-// content actually differs — most nights, most companies don't change, so
-// this skips writing back data that's already correct.
+// content actually differs. A 404 is an empty bucket, not a failure.
 async function fetchAndCacheHistoryBucket(
   prefix: string,
   pendingWrites: Record<string, string>,
@@ -720,8 +885,14 @@ async function fetchAndCacheHistoryBucket(
   const timer = setTimeout(() => ctrl.abort(), 15_000);
   try {
     const resp = await fetch(`https://res.licensed-sponsors-uk.com/history/${prefix}.txt`, { signal: ctrl.signal });
-    if (!resp.ok) return false;
-    const text = await resp.text();
+    let text: string;
+    if (resp.status === 404) {
+      text = '';
+    } else if (!resp.ok) {
+      return false;
+    } else {
+      text = await resp.text();
+    }
 
     const cacheKey = `history-bucket:${prefix}`;
     const previous = await cache.get(cacheKey);
@@ -762,22 +933,19 @@ async function fetchBucketBatch(
   return failed;
 }
 
-// Downloads the ENTIRE historical ledger (all 676 two-letter buckets, ~30MB
-// of raw text measured) and reconciles it against our cache. This is the only
-// place that talks to the third-party tracker — after this runs, checkSponsor
-// only ever reads what's already been fetched, so a user search never waits
-// on a live call. Only buckets whose content actually changed get written
-// back (most nights that's a small fraction of the 676 — most companies
-// don't move), batched into one cache.setMany() call rather than one write
-// per bucket, which would otherwise rewrite the whole accumulated disk file
-// on every call. A handful of buckets reliably time out under load on the
-// first pass (this is someone's small side project, not a CDN built for bulk
-// scraping), so failures get a couple of gentler, lower-concurrency retries
-// before giving up.
+// Downloads the ENTIRE historical ledger (all 36x36 letter/digit buckets) and
+// reconciles it against our cache. This is the only place that talks to the
+// third-party tracker; after this runs, checkSponsor only ever reads what's
+// already been fetched, so a user search never waits on a live call. Only
+// buckets whose content actually changed get written back (most nights that's
+// a small fraction of them), batched into one cache.setMany() call rather
+// than one write per bucket, which would otherwise rewrite the whole
+// accumulated disk file on every call. A handful of buckets reliably time out
+// under load on the first pass (this is someone's small side project, not a
+// CDN built for bulk scraping), so failures get a couple of gentler,
+// lower-concurrency retries before giving up.
 async function refreshAllHistoryBucketsInternal(): Promise<{ missing: number; total: number }> {
-  const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
-  const prefixes: string[] = [];
-  for (const a of letters) for (const b of letters) prefixes.push(a + b);
+  const prefixes = allHistoryPrefixes();
 
   console.log(`[SponsorHistory] Checking historical ledger (${prefixes.length} buckets)...`);
   const pendingWrites: Record<string, string> = {};
@@ -816,9 +984,9 @@ export async function refreshAllHistoryBuckets(options: RefreshOptions = {}): Pr
 }
 
 // Cold-start entry point: only re-primes if the ledger is missing or stale,
-// so restarting the dev server repeatedly doesn't re-fetch all 676 buckets
-// every time. The revoked-company index is in-memory only, so it's rebuilt
-// every boot regardless (cheap — reads only from cache, no live fetch).
+// so restarting the dev server repeatedly doesn't re-fetch all buckets every
+// time. The revoked-company index is in-memory only, so it's rebuilt every
+// boot regardless (cheap, reads only from cache, no live fetch).
 async function primeHistoryBucketsIfStale(): Promise<void> {
   const lastPrimed = await cache.get(HISTORY_PRIMED_MARKER);
   if (typeof lastPrimed === 'number' && Date.now() - lastPrimed < HISTORY_REFRESH_INTERVAL_MS) {
@@ -843,6 +1011,24 @@ async function fetchHistoryBucket(prefix: string): Promise<ExternalHistoryRecord
   return [];
 }
 
+// Reads many buckets from cache in parallel batches rather than one await at a
+// time, so rebuilding the revoked index and scanning for movements stay fast.
+async function readHistoryRecordsForPrefixes(prefixes: string[]): Promise<ExternalHistoryRecord[]> {
+  const all: ExternalHistoryRecord[] = [];
+  for (let i = 0; i < prefixes.length; i += HISTORY_READ_BATCH_SIZE) {
+    const chunk = prefixes.slice(i, i + HISTORY_READ_BATCH_SIZE);
+    const lists = await Promise.all(chunk.map(prefix => fetchHistoryBucket(prefix)));
+    for (const records of lists) {
+      for (const r of records) if (isValidHistoryRecord(r)) all.push(r);
+    }
+  }
+  return all;
+}
+
+async function readAllHistoryRecords(): Promise<ExternalHistoryRecord[]> {
+  return readHistoryRecordsForPrefixes(allHistoryPrefixes());
+}
+
 function extractRatingFromTiers(tiers: string[]): string {
   const m = tiers.join(' ').match(/\b([AB])\s*rating\b/i);
   return m ? `Grade ${m[1].toUpperCase()}` : 'Unknown';
@@ -852,38 +1038,72 @@ function toCandidate(e: RegisterEntry, status: 'Licensed' | 'Revoked'): SponsorC
   return { name: e.name, town: e.town || 'Unknown', route: e.route || 'Unknown', status };
 }
 
-// Rebuilds the in-memory revoked-company index from our own pre-fetched
-// ledger (never a live fetch — fetchHistoryBucket only reads from cache).
-// Groups every record by canonical company name across all 676 buckets,
-// keeps only the most recent event per company, and keeps the company if
-// that event is a removal. Run after any ledger update, and once at boot
-// even when the ledger didn't need refreshing (this index is in-memory only
-// and doesn't survive a restart).
-async function rebuildRevokedRegisterIndex(): Promise<void> {
-  const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
-  const prefixes: string[] = [];
-  for (const a of letters) for (const b of letters) prefixes.push(a + b);
+interface CompanyRecordGroup {
+  base: string;
+  form: string;
+  key: string;
+  records: ExternalHistoryRecord[];
+}
 
-  const latestByCanon = new Map<string, ExternalHistoryRecord>();
-  for (const prefix of prefixes) {
-    const records = await fetchHistoryBucket(prefix);
-    for (const r of records) {
-      const canon = canonicalName(r.data.company);
-      if (!canon) continue;
-      const existing = latestByCanon.get(canon);
-      if (!existing || new Date(r.date).getTime() > new Date(existing.date).getTime()) {
-        latestByCanon.set(canon, r);
-      }
-    }
+function sortRecordsByDate(records: ExternalHistoryRecord[]): ExternalHistoryRecord[] {
+  return records.slice().sort((a, b) => dateMs(a) - dateMs(b));
+}
+
+// Groups ledger records by legalName base+form, treating a missing form as
+// compatible with the single non-empty form seen for that base.
+function groupRecordsByCompany(records: ExternalHistoryRecord[]): Map<string, CompanyRecordGroup> {
+  const formsByBase = new Map<string, Set<string>>();
+  for (const r of records) {
+    if (!isValidHistoryRecord(r)) continue;
+    const ln = legalName(r.data.company);
+    if (!ln.base || !ln.form) continue;
+    let forms = formsByBase.get(ln.base);
+    if (!forms) { forms = new Set(); formsByBase.set(ln.base, forms); }
+    forms.add(ln.form);
   }
 
+  const groups = new Map<string, CompanyRecordGroup>();
+  for (const r of records) {
+    if (!isValidHistoryRecord(r)) continue;
+    const ln = legalName(r.data.company);
+    if (!ln.base) continue;
+    let form = ln.form;
+    if (!form) {
+      const forms = formsByBase.get(ln.base);
+      if (forms && forms.size === 1) form = [...forms][0];
+    }
+    const base = ln.base.replace(/\s+/g, '');
+    const key = `${base}|${form}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { base, form, key, records: [] };
+      groups.set(key, group);
+    }
+    group.records.push(r);
+  }
+  return groups;
+}
+
+// Rebuilds the in-memory revoked-company index from our own pre-fetched
+// ledger (never a live fetch, fetchHistoryBucket only reads from cache).
+// Groups every record by legalName base+form across all buckets, keeps only
+// the most recent event per company, and keeps the company if that event is
+// a removal. Run after any ledger update, and once at boot even when the
+// ledger didn't need refreshing (this index is in-memory only and doesn't
+// survive a restart).
+async function rebuildRevokedRegisterIndex(): Promise<void> {
+  const records = await readAllHistoryRecords();
+  const groups = groupRecordsByCompany(records);
+
   revokedRegister.length = 0;
-  for (const r of latestByCanon.values()) {
-    if (r.type !== 'removed') continue;
-    const tiers = r.data.tiers || [];
+  for (const group of groups.values()) {
+    const cleaned = stripSpuriousRemovals(sortRecordsByDate(group.records));
+    const latest = cleaned[cleaned.length - 1];
+    if (!latest || latest.type !== 'removed') continue;
+    const tiers = latest.data.tiers || [];
     revokedRegister.push({
-      name: r.data.company,
-      town: r.data.city || '',
+      name: latest.data.company,
+      town: latest.data.city || '',
       typeRating: tiers.join(', '),
       route: tiers.length ? (tiers[0].includes(' - ') ? tiers[0].split(' - ').pop()!.trim() : tiers[0]) : '',
     });
@@ -903,14 +1123,36 @@ async function rebuildRevokedRegisterIndex(): Promise<void> {
 const SPURIOUS_REMOVAL_GAP_MS = 30 * 24 * 60 * 60 * 1000;
 
 function stripSpuriousRemovals(records: ExternalHistoryRecord[]): ExternalHistoryRecord[] {
+  const dayTypes = new Map<string, { added: boolean; removed: boolean }>();
+  for (const r of records) {
+    if (r.type !== 'added' && r.type !== 'removed') continue;
+    const day = recordDay(r.date);
+    if (!day) continue;
+    const entry = dayTypes.get(day) || { added: false, removed: false };
+    if (r.type === 'added') entry.added = true;
+    else entry.removed = true;
+    dayTypes.set(day, entry);
+  }
+  const renameDays = new Set<string>();
+  for (const [day, types] of dayTypes) {
+    if (types.added && types.removed) renameDays.add(day);
+  }
+
+  const remaining = records.filter(r => {
+    if (r.type !== 'added' && r.type !== 'removed') return true;
+    return !renameDays.has(recordDay(r.date));
+  });
+
   const cleaned: ExternalHistoryRecord[] = [];
-  for (let i = 0; i < records.length; i++) {
-    const r = records[i];
-    const next = records[i + 1];
+  for (let i = 0; i < remaining.length; i++) {
+    const r = remaining[i];
+    const next = remaining[i + 1];
+    const gap = next ? dateMs(next) - dateMs(r) : 0;
     if (
       r.type === 'removed' &&
       next?.type === 'added' &&
-      new Date(next.date).getTime() - new Date(r.date).getTime() < SPURIOUS_REMOVAL_GAP_MS
+      gap >= 0 &&
+      gap < SPURIOUS_REMOVAL_GAP_MS
     ) {
       i++; // also skip the paired 'added' — it isn't a real re-grant either
       continue;
@@ -924,15 +1166,157 @@ function stripSpuriousRemovals(records: ExternalHistoryRecord[]): ExternalHistor
 // Shared by buildLicensedResult (currently-licensed companies) and
 // findExternalHistory (removed ones) — same data source, same lookup.
 async function findCompanyRecords(companyName: string): Promise<ExternalHistoryRecord[]> {
-  const prefix = historyBucketKey(companyName);
-  if (!prefix) return [];
-  const records = await fetchHistoryBucket(prefix);
+  const q = legalName(companyName);
+  if (!q.base) return [];
+  const prefixes = historyBucketKeysForName(companyName);
+  if (prefixes.length === 0) return [];
+  const lists = await Promise.all(prefixes.map(prefix => fetchHistoryBucket(prefix)));
+  const records = lists.flat();
   if (records.length === 0) return [];
-  const qNorm = canonicalName(companyName);
   const sorted = records
-    .filter(r => canonicalName(r.data.company) === qNorm)
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    .filter(r => isValidHistoryRecord(r) && matchesLegalQuery(q, legalName(r.data.company)))
+    .sort((a, b) => dateMs(a) - dateMs(b));
   return stripSpuriousRemovals(sorted);
+}
+
+function fnv1aHash(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function buildCurrentRegisterIndex(): Map<string, Set<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const entry of workerRegister) {
+    const ln = legalName(entry.name);
+    if (!ln.base) continue;
+    const base = ln.base.replace(/\s+/g, '');
+    let forms = index.get(base);
+    if (!forms) { forms = new Set(); index.set(base, forms); }
+    forms.add(ln.form);
+  }
+  return index;
+}
+
+function isOnCurrentRegister(index: Map<string, Set<string>>, base: string, form: string): boolean {
+  const forms = index.get(base);
+  if (!forms) return false;
+  for (const regForm of forms) {
+    if (regForm === '' || form === '' || regForm === form) return true;
+  }
+  return false;
+}
+
+function latestRecordBeforeDay(records: ExternalHistoryRecord[], day: string): ExternalHistoryRecord | undefined {
+  let latest: ExternalHistoryRecord | undefined;
+  for (const r of records) {
+    const d = recordDay(r.date);
+    if (!d || d >= day) continue;
+    if (!latest || dateMs(r) >= dateMs(latest)) latest = r;
+  }
+  return latest;
+}
+
+interface DayMovementEntry {
+  item: SponsorChangeItem;
+}
+
+interface DayMovementBucket {
+  added: Map<string, DayMovementEntry>;
+  removed: Map<string, DayMovementEntry>;
+}
+
+async function computeRecentSponsorMovements(): Promise<SponsorMovements> {
+  const empty: SponsorMovements = { date: '', addedTotal: 0, removedTotal: 0, items: [] };
+  if (workerRegister.length === 0) return empty;
+
+  const allRecords = await readAllHistoryRecords();
+  const groups = groupRecordsByCompany(allRecords);
+  const registerIndex = buildCurrentRegisterIndex();
+  const dayBuckets = new Map<string, DayMovementBucket>();
+
+  for (const group of groups.values()) {
+    const records = sortRecordsByDate(group.records).filter(r => recordDay(r.date) !== '');
+    const byDay = new Map<string, ExternalHistoryRecord[]>();
+    for (const r of records) {
+      const day = recordDay(r.date);
+      let list = byDay.get(day);
+      if (!list) { list = []; byDay.set(day, list); }
+      list.push(r);
+    }
+
+    const days = [...byDay.keys()].sort();
+    for (const day of days) {
+      const dayRecords = byDay.get(day)!;
+      const adds = dayRecords.filter(r => r.type === 'added');
+      const removes = dayRecords.filter(r => r.type === 'removed');
+      if (adds.length > 0 && removes.length > 0) continue;
+
+      if (adds.length > 0) {
+        const rep = adds[adds.length - 1];
+        const previous = latestRecordBeforeDay(records, day);
+        let genuine = true;
+        if (previous) {
+          if (previous.type !== 'removed') {
+            genuine = false;
+          } else {
+            const removedAt = dateMs(previous);
+            const addedAt = dateMs(rep);
+            const gap = addedAt - removedAt;
+            if (gap >= 0 && gap < SPURIOUS_REMOVAL_GAP_MS) genuine = false;
+          }
+        }
+        if (genuine) {
+          let bucket = dayBuckets.get(day);
+          if (!bucket) { bucket = { added: new Map(), removed: new Map() }; dayBuckets.set(day, bucket); }
+          bucket.added.set(group.key, {
+            item: { company: rep.data.company, town: rep.data.city || '', type: 'added', date: rep.date },
+          });
+        }
+      }
+
+      if (removes.length > 0) {
+        if (isOnCurrentRegister(registerIndex, group.base, group.form)) continue;
+        const rep = removes[removes.length - 1];
+        let bucket = dayBuckets.get(day);
+        if (!bucket) { bucket = { added: new Map(), removed: new Map() }; dayBuckets.set(day, bucket); }
+        bucket.removed.set(group.key, {
+          item: { company: rep.data.company, town: rep.data.city || '', type: 'removed', date: rep.date },
+        });
+      }
+    }
+  }
+
+  const genuineDays = [...dayBuckets.entries()]
+    .filter(([, bucket]) => bucket.added.size > 0 || bucket.removed.size > 0)
+    .map(([day]) => day)
+    .sort();
+  if (genuineDays.length === 0) return empty;
+
+  const date = genuineDays[genuineDays.length - 1];
+  const bucket = dayBuckets.get(date)!;
+  const pick = (items: SponsorChangeItem[]): SponsorChangeItem[] =>
+    items
+      .slice()
+      .sort((a, b) => {
+        const ha = fnv1aHash(`${date}|${a.company}`);
+        const hb = fnv1aHash(`${date}|${b.company}`);
+        if (ha !== hb) return ha - hb;
+        return a.company.localeCompare(b.company);
+      })
+      .slice(0, 6);
+  const addedItems = pick([...bucket.added.values()].map(v => v.item));
+  const removedItems = pick([...bucket.removed.values()].map(v => v.item));
+
+  return {
+    date,
+    addedTotal: bucket.added.size,
+    removedTotal: bucket.removed.size,
+    items: [...addedItems, ...removedItems],
+  };
 }
 
 function buildHistoryFromRecords(records: ExternalHistoryRecord[]): { date: string; status: string; details: string }[] {
@@ -1029,7 +1413,8 @@ function simplifyConversationalQuery(input: string): string | null {
 
 export async function checkSponsor(companyName: string): Promise<SponsorCheckResult> {
   const result = await checkSponsorOnce(companyName);
-  if (result.status !== 'Not Found') return result;
+  // A "not sure which company" answer stands: stripping "the" must not turn it into a yes.
+  if (result.status !== 'Not Found' || searchRegisterExact(companyName)) return result;
 
   // Raw query found nothing — a naive/conversational phrasing ("is tesco a
   // real company") often confuses the fuzzy matcher, since filler words like
@@ -1048,27 +1433,74 @@ export async function checkSponsor(companyName: string): Promise<SponsorCheckRes
 // previously-cached result forever — bump the version instead of needing to
 // manually clear disk/Redis caches after every fix. Combined with the TTL
 // below so future changes self-heal without a version bump too.
-const SPONSOR_CACHE_VERSION = 'v3';
+const SPONSOR_CACHE_VERSION = 'v4';
 const SPONSOR_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function notFoundResult(companyName: string, notes: string, candidates?: SponsorCandidate[]): SponsorCheckResult {
+  return {
+    companyName,
+    town: 'Unknown',
+    rating: 'Unknown',
+    routes: [],
+    status: 'Not Found',
+    natureOfBusiness: 'Unknown',
+    dateGranted: 'Unknown',
+    sponsorType: 'Unknown',
+    notes,
+    history: [],
+    candidates: candidates && candidates.length ? candidates : undefined,
+  };
+}
+
+function mergeCandidateLists(primary: SponsorCandidate[], secondary: SponsorCandidate[]): SponsorCandidate[] {
+  const seen = new Set<string>();
+  const result: SponsorCandidate[] = [];
+  for (const c of [...primary, ...secondary]) {
+    const key = c.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(c);
+  }
+  return result;
+}
 
 async function checkSponsorOnce(companyName: string): Promise<SponsorCheckResult> {
   const cacheKey = `sponsor:${SPONSOR_CACHE_VERSION}:${companyName.toLowerCase().trim()}`;
   const cached = await cache.get(cacheKey);
   if (cached && cache.ageMs(cacheKey) < SPONSOR_CACHE_TTL_MS) return cached;
 
-  // 1. Exact/normalised register match — confirmed identity, no ambiguity.
+  // 1. Exact register match: raw name first, then legalName base/form.
   const exact = searchRegisterExact(companyName);
-  if (exact) {
-    const result = await buildLicensedResult(exact);
+  if (exact?.kind === 'licensed') {
+    const result = await buildLicensedResult(exact.entries);
+    await cache.set(cacheKey, result);
+    return result;
+  }
+  if (exact?.kind === 'ambiguous') {
+    const candidates = exact.entries.slice(0, 8).map(e => toCandidate(e, 'Licensed'));
+    const result = notFoundResult(
+      companyName,
+      exact.note || 'We are not sure which company is meant. Choose the company you intended from the matches below.',
+      candidates
+    );
+    await cache.set(cacheKey, result);
+    return result;
+  }
+  if (exact?.kind === 'trade') {
+    const tradeCandidates = exact.entries.slice(0, 5).map(e => toCandidate(e, 'Licensed'));
+    const otherCandidates = searchRegisterCandidates(companyName, 5);
+    const result = notFoundResult(
+      companyName,
+      'This matches a trading name rather than the registered company name. Choose the company you intended from the matches below.',
+      mergeCandidateLists(tradeCandidates, otherCandidates)
+    );
     await cache.set(cacheKey, result);
     return result;
   }
 
   // 2. No exact match in the current register — check our own pre-fetched
-  // historical ledger for a confirmed removal (also an exact canonical match,
-  // just against the revoked pool instead of the current one). Everything
-  // from here on reads only from our own data; nothing in checkSponsor ever
-  // makes a live call.
+  // historical ledger for a confirmed removal. Everything from here on reads
+  // only from our own data; nothing in checkSponsor ever makes a live call.
   const externalHistory = await findExternalHistory(companyName);
   if (externalHistory) {
     await cache.set(cacheKey, externalHistory);
@@ -1079,19 +1511,11 @@ async function checkSponsorOnce(companyName: string): Promise<SponsorCheckResult
   // similarly-named suggestions (from either the current register or the
   // revoked index) since we genuinely don't have a confirmed identity match.
   const candidateEntries = searchRegisterCandidates(companyName, 5);
-  const result: SponsorCheckResult = {
+  const result = notFoundResult(
     companyName,
-    town: 'Unknown',
-    rating: 'Unknown',
-    routes: [],
-    status: 'Not Found',
-    natureOfBusiness: 'Unknown',
-    dateGranted: 'Unknown',
-    sponsorType: 'Unknown',
-    notes: "We couldn't find this company in our records. It may never have held a UK sponsor licence, the name might be spelled differently, or it isn't in our data yet.",
-    history: [],
-    candidates: candidateEntries.length ? candidateEntries : undefined,
-  };
+    "We couldn't find this company in our records. It may never have held a UK sponsor licence, the name might be spelled differently, or it isn't in our data yet.",
+    candidateEntries
+  );
   await cache.set(cacheKey, result);
   return result;
 }
@@ -1130,7 +1554,10 @@ export function ensureSponsorDataLoaded(): Promise<void> {
     sponsorDataLoadPromise = Promise.all([
       workerRegister.length === 0 ? refreshSponsorRegister() : Promise.resolve(),
       revokedRegister.length === 0 ? primeHistoryBucketsIfStale() : Promise.resolve(),
-    ]).then(() => {});
+    ]).then(() => {
+      // A failed register download resolves too: let the next request try again.
+      if (workerRegister.length === 0) sponsorDataLoadPromise = null;
+    });
   }
   return sponsorDataLoadPromise;
 }
