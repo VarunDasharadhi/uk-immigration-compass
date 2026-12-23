@@ -1,4 +1,9 @@
 /** @jest-environment node */
+jest.mock('../../data/news-seed.json', () => ({
+  __esModule: true,
+  default: { cards: [], checkedAt: '', state: { units: {}, docs: {} } },
+}));
+
 import * as cache from '../cache.js';
 import { getFeed } from './feed.js';
 import { CARDS_KEY, STATE_KEY, loadStore, saveStore } from './store.js';

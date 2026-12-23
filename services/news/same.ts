@@ -159,6 +159,19 @@ function replyFor(
   });
 }
 
+function sameStory(unit: ChangeUnit, card: StoredCard): boolean {
+  if (unit.kind !== 'news') return false;
+  const words = distinctiveWords(unit.heading);
+  return card.sources.some(source => {
+    if (source.kind !== 'news') return false;
+    const gap = Math.abs(Date.parse(source.published) - Date.parse(unit.published));
+    if (!(gap <= 3 * 86_400_000)) return false;
+    const other = distinctiveWords(source.title);
+    const shared = sharedWords(words, other);
+    return shared >= 4 && shared / Math.max(words.size, other.size) >= 0.6;
+  });
+}
+
 export async function findSame(
   unit: ChangeUnit,
   cards: StoredCard[],
@@ -170,6 +183,9 @@ export async function findSame(
 > {
   const candidates = candidatesFor(unit, cards);
   if (candidates.length === 0) return { result: 'new' };
+  // Two news pages of the same days with nearly the same title are one story; no model needed.
+  const twin = candidates.find(card => sameStory(unit, card));
+  if (twin) return { result: 'same', cardId: twin.id };
 
   const chain = checkerChain();
   if (ask === askModel && chain.length === 0) {

@@ -165,9 +165,14 @@ async function fromWriter(
   ask: Ask
 ): Promise<Draft | null> {
   const texts = textBlock(units);
+  const newest = units[units.length - 1];
+  const planOverRules =
+    units.some(unit => unit.kind === 'rules') && newest.kind !== 'rules'
+      ? '\n\nThe newest text is an announcement, not the rules. The headline and the first point say what the rules text changes and from when. Then say what was announced since, using the word "announced".'
+      : '';
   const reply = await ask(writer, {
     system: DRAFT_PROMPT,
-    user: texts,
+    user: `${texts}${planOverRules}`,
     schema: DRAFT_SCHEMA,
     effort: 'medium',
   });
@@ -181,6 +186,15 @@ async function fromWriter(
   }
   const published = units[units.length - 1].published;
   const draft = checkDraft(parsed, sourceTexts, published);
+  // The start section of a rules document covers every change in it, so only dates may be quoted from it.
+  const bodyOnly = units.map(unit => ({ ...unit, startText: '' }));
+  const fromBody = (point: Point): boolean => {
+    const parts = quoteParts(point.quote);
+    return parts !== null && bodyOnly.some(unit => unitTouchesQuote(unit, parts));
+  };
+  draft.whatChanges = draft.whatChanges.filter(fromBody);
+  draft.whoIsAffected = draft.whoIsAffected.filter(fromBody);
+  if (!fromBody(draft.headline)) draft.headline = { ...draft.headline, text: '' };
   const hadChanges = parsed.whatChanges.length > 0;
 
   const keyedDates: CardDate[] = draft.dates.map(date => {

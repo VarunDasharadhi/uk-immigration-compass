@@ -293,3 +293,30 @@ test('test_6_statement_no_change_and_failures', async () => {
     writeCard([unit], errorAsk as unknown as typeof import('./models.js').askModel)
   ).rejects.toBe(error);
 });
+
+it('drops a point quoted only from the start section of the document', async () => {
+  const unit = {
+    key: 'u#a', docUrl: 'u', url: 'u', docTitle: 'HC 1', kind: 'rules' as const, published: '2026-03-05',
+    updatedAt: '2026-03-05', heading: 'Youth quotas', description: '',
+    text: 'New youth mobility quotas for 2026 replace the quotas for 2025.',
+    startText: 'A visit visa requirement for nationals of Example starts on 5 March 2026.', ruleDates: [],
+  };
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  const ask = jest.fn(async (_model: string, request: { user: string }) => {
+    if (request.user.includes('<card>')) {
+      return { lines: [...request.user.matchAll(/^(l\d+):/gm)].map(m => ({ id: m[1], verdict: 'ok' })) };
+    }
+    return {
+      headline: { text: 'Visit visa needed for Example', quote: 'A visit visa requirement for nationals of Example' },
+      what_changes: [
+        { text: 'New quotas for 2026 replace the 2025 quotas.', quote: 'New youth mobility quotas for 2026 replace the quotas for 2025.' },
+        { text: 'Nationals of Example need a visit visa.', quote: 'A visit visa requirement for nationals of Example' },
+      ],
+      who_is_affected: [], dates: [], category: 'Work',
+    };
+  });
+  const result = await writeCard([unit], ask as never);
+  delete process.env.ANTHROPIC_API_KEY;
+  expect(result?.draft.whatChanges.map(p => p.text)).toEqual(['New quotas for 2026 replace the 2025 quotas.']);
+  expect(result?.draft.headline.text).toBe('');
+});

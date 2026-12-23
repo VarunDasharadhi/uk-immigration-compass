@@ -405,7 +405,10 @@ function applyDraft(card: StoredCard, outcome: WriteOutcome, units: ChangeUnit[]
   const hasAuthoritative = card.sources.some(
     source => source.kind === 'rules' || source.kind === 'act' || source.kind === 'budget'
   );
-  if (hasAuthoritative && headline) {
+  const smallerChanges = card.title.startsWith('Other minor changes');
+  if (smallerChanges) {
+    // A bundle of small changes keeps its document number, so two bundles never share a headline.
+  } else if (hasAuthoritative && headline) {
     card.title = headline;
   } else {
     for (let index = card.sources.length - 1; index >= 0; index -= 1) {
