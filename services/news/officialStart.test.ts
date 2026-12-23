@@ -159,3 +159,34 @@ test('test_3_a_doubtful_date_is_left_out_not_guessed', () => {
   expect(officialStart(unitWithHeading(october, /High Potential Individual/))).toBeNull();
   expect(officialStart(unitWithHeading(october, /Innovator Founder/))).toMatchObject({ date: '2025-11-25' });
 });
+
+test('test_8_news_today_bracket_uses_day_and_month_or_rejects_impossible_date', () => {
+  const withDay = todayNewsUnit(
+    'From today (25 February), non-visa nationals must apply for permission to enter.',
+    '2026-02-24'
+  );
+  expect(officialStart(withDay)).toMatchObject({
+    date: '2026-02-25',
+    event: 'Change starts',
+    kind: 'starts',
+    quote: 'From today (25 February), non-visa nationals must apply for permission to enter.',
+  });
+
+  const withYear = todayNewsUnit(
+    'From today (25 February 2027), non-visa nationals must apply for permission to enter.',
+    '2026-02-24'
+  );
+  expect(officialStart(withYear)).toMatchObject({ date: '2027-02-25' });
+
+  const plain = todayNewsUnit(
+    'From today, non-visa nationals must apply for permission to enter.',
+    '2026-02-24'
+  );
+  expect(officialStart(plain)).toMatchObject({ date: '2026-02-24' });
+
+  const impossible = todayNewsUnit(
+    'From today (31 February), non-visa nationals must apply for permission to enter.',
+    '2026-02-24'
+  );
+  expect(officialStart(impossible)).toBeNull();
+});

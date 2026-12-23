@@ -64,6 +64,8 @@ export interface StoredCard {
   dates: CardDate[];
   sources: CardSource[]; // oldest first
   officialText: string; // shown when there are no checked points
+  officialOnly?: boolean; // the page only lists these changes, so no model writes about them
+  keepTitle?: boolean; // the title was chosen for the whole subject and stays
   needsWriting?: boolean; // true while a newer official page is not in the text yet
   writer: string | null; // model id, null when only official text is shown
   createdAt: string;

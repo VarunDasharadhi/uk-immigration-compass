@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import fs from 'fs';
 import path from 'path';
-import { DRAFT_PROMPT, CHECK_PROMPT } from './prompts.js';
+import { DRAFT_PROMPT, CHECK_PROMPT, OMIT_PROMPT } from './prompts.js';
 import { ModelError } from './models.js';
 import { officialStart } from './officialStart.js';
 import type { ChangeUnit, OfficialDoc } from './types.js';
@@ -152,6 +152,9 @@ test('test_4_write_card_drops_bad_lines_keeps_official_start_and_replaces_wrong_
         category: 'Work',
       };
     }
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [] };
+    }
     expect(request.system).toBe(CHECK_PROMPT);
     const ids = lineIds(request.user);
     expect(ids).toEqual(['l1', 'l2', 'l3', 'l4']);
@@ -177,7 +180,9 @@ test('test_4_write_card_drops_bad_lines_keeps_official_start_and_replaces_wrong_
   expect(result?.draft.dates.some(date => date.date === '2026-03-05')).toBe(false);
 
   expect(ask.mock.calls[0][0]).toBe('claude-sonnet-5-6');
-  expect(ask.mock.calls[1][0]).toBe('claude-haiku-5-5');
+  expect(ask.mock.calls[1][0]).toBe('claude-sonnet-5-6');
+  expect(ask.mock.calls[1][1]).toMatchObject({ system: OMIT_PROMPT });
+  expect(ask.mock.calls[2][0]).toBe('claude-haiku-5-5');
 });
 
 test('test_5_bad_checker_ids_give_null_and_checker_is_never_writer', async () => {
@@ -220,6 +225,9 @@ test('test_5_bad_checker_ids_give_null_and_checker_is_never_writer', async () =>
           ],
         };
       }
+      if (request.system === OMIT_PROMPT) {
+        return { missing: [] };
+      }
       return bad;
     });
     const result = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
@@ -239,13 +247,18 @@ test('test_5_bad_checker_ids_give_null_and_checker_is_never_writer', async () =>
         ],
       };
     }
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [] };
+    }
     return checkerReply(lineIds(request.user));
   });
   const valid = await writeCard([unit], validAsk as unknown as typeof import('./models.js').askModel);
   expect(valid).not.toBeNull();
   expect(validAsk.mock.calls[0][0]).toBe('claude-sonnet-5-6');
-  expect(validAsk.mock.calls[1][0]).toBe('claude-haiku-5-5');
-  expect(validAsk.mock.calls[1][0]).not.toBe(validAsk.mock.calls[0][0]);
+  expect(validAsk.mock.calls[1][0]).toBe('claude-sonnet-5-6');
+  expect(validAsk.mock.calls[1][1]).toMatchObject({ system: OMIT_PROMPT });
+  expect(validAsk.mock.calls[2][0]).toBe('claude-haiku-5-5');
+  expect(validAsk.mock.calls[2][0]).not.toBe(validAsk.mock.calls[0][0]);
 });
 
 test('test_6_statement_no_change_and_failures', async () => {
@@ -275,6 +288,9 @@ test('test_6_statement_no_change_and_failures', async () => {
         ],
       };
     }
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [] };
+    }
     const ids = lineIds(request.user);
     return checkerReply(ids, new Set(ids.slice(1)));
   });
@@ -302,21 +318,244 @@ it('drops a point quoted only from the start section of the document', async () 
     startText: 'A visit visa requirement for nationals of Example starts on 5 March 2026.', ruleDates: [],
   };
   process.env.ANTHROPIC_API_KEY = 'test-key';
-  const ask = jest.fn(async (_model: string, request: { user: string }) => {
-    if (request.user.includes('<card>')) {
-      return { lines: [...request.user.matchAll(/^(l\d+):/gm)].map(m => ({ id: m[1], verdict: 'ok' })) };
+  const ask = jest.fn(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        headline: { text: 'Visit visa needed for Example', quote: 'A visit visa requirement for nationals of Example' },
+        what_changes: [
+          { text: 'New quotas for 2026 replace the 2025 quotas.', quote: 'New youth mobility quotas for 2026 replace the quotas for 2025.' },
+          { text: 'Nationals of Example need a visit visa.', quote: 'A visit visa requirement for nationals of Example' },
+        ],
+        who_is_affected: [], dates: [], category: 'Work',
+      };
     }
-    return {
-      headline: { text: 'Visit visa needed for Example', quote: 'A visit visa requirement for nationals of Example' },
-      what_changes: [
-        { text: 'New quotas for 2026 replace the 2025 quotas.', quote: 'New youth mobility quotas for 2026 replace the quotas for 2025.' },
-        { text: 'Nationals of Example need a visit visa.', quote: 'A visit visa requirement for nationals of Example' },
-      ],
-      who_is_affected: [], dates: [], category: 'Work',
-    };
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [] };
+    }
+    return { lines: [...request.user.matchAll(/^(l\d+):/gm)].map(m => ({ id: m[1], verdict: 'ok' })) };
   });
   const result = await writeCard([unit], ask as never);
   delete process.env.ANTHROPIC_API_KEY;
   expect(result?.draft.whatChanges.map(p => p.text)).toEqual(['New quotas for 2026 replace the 2025 quotas.']);
   expect(result?.draft.headline.text).toBe('');
+});
+
+test('test_1_omission_point_with_good_quote_is_added_after_writer_points_and_checked', async () => {
+  useKeys();
+  const text =
+    'The fee rises to 1000 pounds from 1 May 2027. Applicants who miss the deadline must leave the UK within 14 days.';
+  const unit = simpleUnit({ text });
+  const writerPoint = {
+    text: 'The fee rises to 1000 pounds from 1 May 2027.',
+    quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+  };
+  const omissionPoint = {
+    text: 'Applicants who miss the deadline must leave the UK within 14 days.',
+    quote: 'Applicants who miss the deadline must leave the UK within 14 days.',
+  };
+  const ask = jest.fn();
+  ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        headline: {
+          text: 'The application fee rises for applicants.',
+          quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+        },
+        what_changes: [writerPoint],
+        who_is_affected: [],
+        dates: [],
+        category: 'Work',
+      };
+    }
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [omissionPoint] };
+    }
+    expect(request.system).toBe(CHECK_PROMPT);
+    return checkerReply(lineIds(request.user));
+  });
+  const result = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
+  expect(result?.draft.whatChanges.map(point => point.text)).toEqual([
+    writerPoint.text,
+    omissionPoint.text,
+  ]);
+  const checkerCall = ask.mock.calls.find(call => call[1].system === CHECK_PROMPT);
+  expect(checkerCall?.[1].user).toContain(omissionPoint.text);
+  expect(checkerCall?.[1].user).toMatch(/^l3: /m);
+});
+
+test('test_2_bad_omission_points_are_dropped_and_card_still_written', async () => {
+  useKeys();
+  const text =
+    'The application fee is 500 pounds for workers. The application fee is charged to workers who apply. The change applies to everyone who applies.';
+  const startText = 'A separate rule applies to dependants from 1 June 2027.';
+  const unit = simpleUnit({ text, startText });
+  const writerPoint = {
+    text: 'The application fee is 500 pounds for workers.',
+    quote: 'The application fee is 500 pounds for workers.',
+  };
+  const ask = jest.fn();
+  ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        headline: {
+          text: 'The application fee is 500 pounds for workers.',
+          quote: 'The application fee is 500 pounds for workers.',
+        },
+        what_changes: [writerPoint],
+        who_is_affected: [],
+        dates: [],
+        category: 'Work',
+      };
+    }
+    if (request.system === OMIT_PROMPT) {
+      return {
+        missing: [
+          {
+            text: 'The application fee is 900 pounds for workers.',
+            quote: 'This quote is not anywhere in the official text.',
+          },
+          {
+            text: 'Applicants must pay 500 pounds within 30 days.',
+            quote: 'The application fee is charged to workers who apply.',
+          },
+          {
+            text: 'A separate rule applies to dependants from 1 June 2027.',
+            quote: 'A separate rule applies to dependants from 1 June 2027.',
+          },
+        ],
+      };
+    }
+    return checkerReply(lineIds(request.user));
+  });
+  const result = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
+  expect(result).not.toBeNull();
+  expect(result?.draft.whatChanges.map(point => point.text)).toEqual([writerPoint.text]);
+});
+
+test('test_3_omission_point_called_bad_by_checker_is_dropped', async () => {
+  useKeys();
+  const text =
+    'The fee rises to 1000 pounds from 1 May 2027. Applicants who miss the deadline must leave the UK within 14 days.';
+  const unit = simpleUnit({ text });
+  const writerPoint = {
+    text: 'The fee rises to 1000 pounds from 1 May 2027.',
+    quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+  };
+  const omissionPoint = {
+    text: 'Applicants who miss the deadline must leave the UK within 14 days.',
+    quote: 'Applicants who miss the deadline must leave the UK within 14 days.',
+  };
+  const ask = jest.fn();
+  ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        headline: {
+          text: 'The application fee rises for applicants.',
+          quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+        },
+        what_changes: [writerPoint],
+        who_is_affected: [],
+        dates: [],
+        category: 'Work',
+      };
+    }
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [omissionPoint] };
+    }
+    return checkerReply(lineIds(request.user), new Set(['l3']));
+  });
+  const result = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
+  expect(result).not.toBeNull();
+  expect(result?.draft.whatChanges.map(point => point.text)).toEqual([writerPoint.text]);
+});
+
+test('test_4_omission_uses_writer_model_and_is_skipped_without_changes', async () => {
+  useKeys();
+  const unit = simpleUnit({ text: 'The fee rises to 1000 pounds from 1 May 2027.' });
+  const point = {
+    text: 'The fee rises to 1000 pounds from 1 May 2027.',
+    quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+  };
+  const ask = jest.fn();
+  ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        headline: {
+          text: 'The application fee rises for applicants.',
+          quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+        },
+        what_changes: [point],
+        who_is_affected: [],
+        dates: [],
+        category: 'Work',
+      };
+    }
+    if (request.system === OMIT_PROMPT) {
+      return { missing: [] };
+    }
+    return checkerReply(lineIds(request.user));
+  });
+  const result = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
+  expect(result).not.toBeNull();
+  const omitCall = ask.mock.calls.find(call => call[1].system === OMIT_PROMPT);
+  expect(omitCall).toBeDefined();
+  expect(omitCall?.[0]).toBe('claude-sonnet-5-6');
+  expect(omitCall?.[0]).not.toBe('claude-haiku-5-5');
+  expect(omitCall?.[1].effort).toBe('medium');
+
+  const noChangeAsk = jest.fn();
+  noChangeAsk.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return draftReply();
+    }
+    return checkerReply(lineIds(request.user));
+  });
+  const noChange = await writeCard(
+    [simpleUnit()],
+    noChangeAsk as unknown as typeof import('./models.js').askModel
+  );
+  expect(noChange).not.toBeNull();
+  expect(noChangeAsk.mock.calls.some(call => call[1].system === OMIT_PROMPT)).toBe(false);
+});
+
+test('test_5_wrong_omission_reply_gives_null_and_model_errors_go_up', async () => {
+  useKeys();
+  const unit = simpleUnit({ text: 'The fee rises to 1000 pounds from 1 May 2027.' });
+  const point = {
+    text: 'The fee rises to 1000 pounds from 1 May 2027.',
+    quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+  };
+  const draftWithPoint = () => ({
+    headline: {
+      text: 'The application fee rises for applicants.',
+      quote: 'The fee rises to 1000 pounds from 1 May 2027.',
+    },
+    what_changes: [point],
+    who_is_affected: [],
+    dates: [],
+    category: 'Work',
+  });
+
+  const wrongAsk = jest.fn();
+  wrongAsk.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) return draftWithPoint();
+    if (request.system === OMIT_PROMPT) return { missing: [{ text: 'Only text.' }] };
+    return checkerReply(lineIds(request.user));
+  });
+  expect(
+    await writeCard([unit], wrongAsk as unknown as typeof import('./models.js').askModel)
+  ).toBeNull();
+
+  for (const kind of ['cap', 'rate-limit'] as const) {
+    const error = new ModelError(kind, `${kind}: test`);
+    const errorAsk = jest.fn();
+    errorAsk.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+      if (request.system === DRAFT_PROMPT) return draftWithPoint();
+      if (request.system === OMIT_PROMPT) throw error;
+      return checkerReply(lineIds(request.user));
+    });
+    await expect(
+      writeCard([unit], errorAsk as unknown as typeof import('./models.js').askModel)
+    ).rejects.toBe(error);
+  }
 });

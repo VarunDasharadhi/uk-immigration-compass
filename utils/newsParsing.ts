@@ -9,9 +9,9 @@ import { NewsItem } from '../types.js';
 export function normalizeCategory(cat: string): NewsItem['category'] {
   if (!cat) return 'General';
   const c = cat.toLowerCase();
-  if (c.includes('work') || c.includes('skilled') || c.includes('salary') || c.includes('occupation')) return 'Work';
+  if (c.includes('work') || c.includes('skilled') || c.includes('salary') || c.includes('occupation') || c.includes('youth mobility')) return 'Work';
   if (c.includes('student') || c.includes('graduate') || c.includes('university') || c.includes('study')) return 'Student';
-  if (c.includes('family') || c.includes('spouse') || c.includes('partner') || c.includes('dependent')) return 'Family';
+  if (c.includes('family') || c.includes('spouse') || c.includes('dependent') || /\bpartners?\b(?!\s+countr(?:y|ies)\b)/.test(c)) return 'Family';
   if (c.includes('asylum') || c.includes('rwanda') || c.includes('boat') || c.includes('refugee')) return 'Asylum';
   return 'General';
 }

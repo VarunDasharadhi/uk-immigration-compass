@@ -178,6 +178,22 @@ function sentenceWithDateTrigger(text: string): string | null {
   return null;
 }
 
+const TODAY_BRACKET =
+  /\btoday\s*\(\s*(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)(?:\s+(\d{4}))?\s*\)/i;
+
+function newsStartDate(quote: string, published: string): string | null {
+  const match = TODAY_BRACKET.exec(quote);
+  if (!match) return published;
+  const day = Number(match[1]);
+  const month = MONTHS[match[2].toLowerCase()];
+  const publishedYear = Number(published.slice(0, 4));
+  const year = match[3] ? Number(match[3]) : publishedYear;
+  if (!month || !year || year < 1 || day < 1 || day > monthLength(year, month)) {
+    return null;
+  }
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
 function fromNews(unit: ChangeUnit): CardDate | null {
   if (unit.kind !== 'news') return null;
   const descriptionQuote = sentenceWithDateTrigger(unit.description);
@@ -189,8 +205,10 @@ function fromNews(unit: ChangeUnit): CardDate | null {
       .find((sentence): sentence is string => sentence !== null) ??
     null;
   if (!quote) return null;
+  const date = newsStartDate(quote, unit.published);
+  if (!date) return null;
   return {
-    date: unit.published,
+    date,
     event: 'Change starts',
     kind: 'starts',
     quote,

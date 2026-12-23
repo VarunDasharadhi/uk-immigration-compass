@@ -435,3 +435,89 @@ it('badges a news page by what it reports: done, planned or neither', () => {
   expect(news('The government will introduce digital ID.')).toBe('Proposed');
   expect(news('Arrests rose over the year.')).toBe('Discussion');
 });
+
+test('test_7_plan_starts_and_partial_starts_are_consequences_kept_apart_from_rules', () => {
+  const planCard = (kind: CardSource['kind'], date = '2026-10-28'): StoredCard =>
+    makeCard({
+      sources: [makeSource({ unitKey: 'plan-1', kind, published: '2026-09-01' })],
+      dates: [
+        {
+          date,
+          event: 'Change starts',
+          kind: 'starts',
+          quote: 'The plan says the change applies from 28 October 2026.',
+          unitKey: 'plan-1',
+        },
+      ],
+      whatChanges: [makePoint()],
+    });
+
+  for (const kind of ['budget', 'bill', 'consultation'] as const) {
+    const card = planCard(kind);
+    expect(statusOf(card, '2026-10-01')).toBe('Proposed');
+    expect(statusOf(card, '2026-12-23')).toBe('Proposed');
+  }
+
+  const budgetCard = planCard('budget');
+  const budgetAhead = toNewsItem(budgetCard, '2026-10-01');
+  expect(budgetAhead.date).toBe('Planned from 28 October 2026');
+  expect(budgetAhead.nextSteps).toBe(
+    'Planned to apply from 28 October 2026. The law is not in place on the official page yet.'
+  );
+  const budgetAfter = toNewsItem(budgetCard, '2026-12-23');
+  expect(budgetAfter.date).toBe('Planned from 28 October 2026');
+  expect(budgetAfter.nextSteps).toBe(
+    'Planned to apply from 28 October 2026. The law is not in place on the official page yet.'
+  );
+
+  const partialCard = (dates: string[]): StoredCard =>
+    makeCard({
+      sources: [makeSource({ unitKey: 'plan-2', kind: 'budget', published: '2026-11-26' })],
+      dates: dates.map(date => ({
+        date,
+        event: 'Change starts',
+        kind: 'starts' as const,
+        quote: 'The plan gives a start date.',
+        unitKey: 'plan-2',
+      })),
+      whatChanges: [makePoint()],
+    });
+
+  const yearCard = partialCard(['2028-03', '2027']);
+  expect(statusOf(yearCard, '2026-12-23')).toBe('Proposed');
+  expect(toNewsItem(yearCard, '2026-12-23').nextSteps).toBe(
+    'Planned for 2027. No exact start date on the official page yet.'
+  );
+
+  const monthCard = partialCard(['2027-03']);
+  expect(statusOf(monthCard, '2026-12-23')).toBe('Proposed');
+  expect(toNewsItem(monthCard, '2026-12-23').nextSteps).toBe(
+    'Planned for March 2027. No exact start date on the official page yet.'
+  );
+
+  expect(toNewsItem(partialCard(['2026-03']), '2026-12-23').nextSteps).toBe(
+    'No start date on the official page yet.'
+  );
+  expect(toNewsItem(partialCard(['2027']), '2028-01-01').nextSteps).toBe(
+    'No start date on the official page yet.'
+  );
+
+  const rulesCard = makeCard({
+    sources: [makeSource({ unitKey: 'rules-1', kind: 'rules', published: '2026-03-05' })],
+    dates: [
+      {
+        date: '2027-03-26',
+        event: 'English language requirement starts',
+        kind: 'starts',
+        quote: 'The requirement starts on 26 March 2027.',
+        unitKey: 'rules-1',
+      },
+    ],
+    whatChanges: [makePoint()],
+  });
+  expect(statusOf(rulesCard, '2026-12-23')).toBe('Passed');
+  expect(statusOf(rulesCard, '2027-03-26')).toBe('Active');
+  const rulesItem = toNewsItem(rulesCard, '2026-12-23');
+  expect(rulesItem.date).toBe('Effective 26 March 2027');
+  expect(rulesItem.nextSteps).toBe('Starts on 26 March 2027.');
+});

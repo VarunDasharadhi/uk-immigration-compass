@@ -2,7 +2,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { CHECK_PROMPT, DRAFT_PROMPT } from '../services/news/prompts.js';
+import { CHECK_PROMPT, DRAFT_PROMPT, OMIT_PROMPT } from '../services/news/prompts.js';
 import { runFillArchive } from './fill-news-archive.js';
 import type { ChangeUnit, OfficialDoc } from '../services/news/types.js';
 
@@ -101,6 +101,8 @@ test('test_12_archive_script_ask_dir_writes_requests_without_network_and_finishe
         let reply: unknown;
         if (request.system === DRAFT_PROMPT) {
           reply = draftReply;
+        } else if (request.system === OMIT_PROMPT) {
+          reply = { missing: [] };
         } else if (request.system === CHECK_PROMPT) {
           const ids = [...String(request.user).matchAll(/^(l\d+):/gm)].map(match => match[1]);
           reply = {

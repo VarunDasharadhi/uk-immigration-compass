@@ -24,6 +24,7 @@ import {
   setCloudflareNeuronBudget,
 } from './models.js';
 import type { AskRequest, NeuronBudget } from './models.js';
+import { OMIT_PROMPT } from './prompts.js';
 import { createRedisNeuronBudget, runNews } from './run.js';
 import { fetchUnits, listDocuments } from './sources.js';
 import type { ChangeUnit, OfficialDoc, StoredCard } from './types.js';
@@ -227,6 +228,20 @@ test('test_2_over_limit_makes_no_call_uses_next_model_and_run_continues', async 
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(checkerReply(user)) } }],
       });
     }
+    if (body.messages[0].content === OMIT_PROMPT) {
+      return jsonResponse(
+        {
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: JSON.stringify({ missing: [] }) },
+            },
+          ],
+          usage: { neurons: 50 },
+        },
+        { 'cf-ai-neurons': '50' }
+      );
+    }
     return jsonResponse(
       {
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(draftReply()) } }],
@@ -243,7 +258,7 @@ test('test_2_over_limit_makes_no_call_uses_next_model_and_run_continues', async 
   const cloudflareModels = fetchSpy.mock.calls
     .filter(call => String(call[0]).includes('api.cloudflare.com'))
     .map(call => JSON.parse(String(call[1].body)).model);
-  expect(cloudflareModels).toEqual([GEMMA]);
+  expect(cloudflareModels).toEqual([GEMMA, GEMMA]);
   const saved = setStrictMock.mock.calls.filter(call => call[0] === 'news:cards:v1');
   const cards = saved[saved.length - 1][1].cards as StoredCard[];
   expect(cards).toHaveLength(1);
@@ -330,6 +345,19 @@ test('test_5_request_has_thinking_off_and_reasoning_content_never_appears_in_a_c
             finish_reason: 'stop',
             message: {
               content: JSON.stringify(checkerReply(user)),
+              reasoning_content: 'SECRET_REASONING',
+            },
+          },
+        ],
+      });
+    }
+    if (body.messages[0].content === OMIT_PROMPT) {
+      return jsonResponse({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({ missing: [] }),
               reasoning_content: 'SECRET_REASONING',
             },
           },

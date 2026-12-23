@@ -20,6 +20,8 @@ import type {
 } from './types.js';
 import { writeCard as defaultWriteCard, writerReady as defaultWriterReady } from './write.js';
 
+// Each write is now up to two Claude Sonnet calls (draft and omission),
+// so 60 writes is at most 120 calls.
 export const MONTHLY_WRITE_CAP = 60;
 export const MONTHLY_CHECK_CAP = 600;
 export const NEWS_DEADLINE_MS = 200_000;
@@ -264,8 +266,15 @@ function officialTextFor(unit: ChangeUnit): string {
 }
 
 function minorTitle(unit: ChangeUnit): string {
-  const match = /\bHC\s*\d+\b/i.exec(unit.docTitle || '');
-  return `${unit.heading}: ${match ? match[0] : unit.docTitle}`;
+  const match = /\b(?:HC|CP)\s*\d+\b/i.exec(unit.docTitle || '');
+  const [year, month, day] = unit.published.split('-').map(Number);
+  const laid = new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `Smaller rule changes of ${laid} (${match ? match[0] : unit.docTitle})`;
 }
 
 function minorOfficialText(unit: ChangeUnit): string {
@@ -288,6 +297,7 @@ function makeCard(unit: ChangeUnit, nowIso: string): StoredCard {
       dates: start ? [start] : [],
       sources: [sourceFromUnit(unit)],
       officialText: minorOfficialText(unit),
+      officialOnly: true,
       writer: null,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -405,9 +415,8 @@ function applyDraft(card: StoredCard, outcome: WriteOutcome, units: ChangeUnit[]
   const hasAuthoritative = card.sources.some(
     source => source.kind === 'rules' || source.kind === 'act' || source.kind === 'budget'
   );
-  const smallerChanges = card.title.startsWith('Other minor changes');
-  if (smallerChanges) {
-    // A bundle of small changes keeps its document number, so two bundles never share a headline.
+  if (card.keepTitle) {
+    // A card for a whole Bill keeps its name, whatever the newest page about it is called.
   } else if (hasAuthoritative && headline) {
     card.title = headline;
   } else {
@@ -484,6 +493,7 @@ function heldUnitState(
 }
 
 function isOfficialOnlyCandidate(card: StoredCard): boolean {
+  if (card.officialOnly) return false;
   return card.writer === null || card.needsWriting === true;
 }
 
@@ -577,6 +587,15 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
     hadText: boolean,
     gotNewer: boolean
   ): Promise<WriteAttempt> {
+    // The official page only names these changes, so there is nothing for a model to explain.
+    if (card.officialOnly) {
+      const unit = units.find(candidate => candidate.key === trigger.key);
+      if (unit) card.officialText = minorOfficialText(unit);
+      card.updatedAt = deps.now().toISOString();
+      markUnitsDone(state, card, units, trigger);
+      return { kind: 'written' };
+    }
+
     const failCleanly = (attempts: number): void => {
       setUnitOfficialOnly(state, trigger, card, attempts);
       if (hadText && gotNewer) card.needsWriting = true;

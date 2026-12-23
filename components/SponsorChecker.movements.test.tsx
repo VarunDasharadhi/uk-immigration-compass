@@ -43,14 +43,18 @@ describe('SponsorChecker sidebar movements summary', () => {
     cacheDelete('sponsors:changes');
   });
 
-  it('13 shows the date and totals sentence and lists the movement items', async () => {
+  it('test_9_shows_the_date_without_totals_and_lists_the_movement_items', async () => {
     (apiClient.fetchSponsorChanges as jest.Mock).mockResolvedValue(MOVEMENTS);
 
     render(<SponsorChecker />);
 
-    expect(
-      await screen.findByText('On 22 December 2026: 147 added and 206 removed from the sponsor register. A selection is shown.')
-    ).toBeInTheDocument();
+    const summary = await screen.findByText(
+      'Recent changes to the sponsor register, up to 22 December 2026. A selection is shown.'
+    );
+    expect(summary).toBeInTheDocument();
+    expect(summary.textContent).not.toMatch(/147|206/);
+    expect(screen.queryByText(/147/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/206/)).not.toBeInTheDocument();
     expect(screen.getByText('Alpha Adds Ltd')).toBeInTheDocument();
     expect(screen.getByText('Beta Removed Ltd')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Sponsor Checker & Updates' })).toBeInTheDocument();

@@ -274,20 +274,30 @@ export function parseDraft(raw: unknown): Draft | null {
   };
 }
 
-export function checkDraft(draft: Draft, sourceTexts: string[], published: string): Draft {
-  const sources = (Array.isArray(sourceTexts) ? sourceTexts : [])
+function normalisedSources(sourceTexts: string[]): string[] {
+  return (Array.isArray(sourceTexts) ? sourceTexts : [])
     .filter((text): text is string => typeof text === 'string')
     .map(normalise);
+}
 
-  const pickPoints = (points: Point[], maxLength: number, cap: number): Point[] => {
-    const kept: Point[] = [];
-    for (const raw of Array.isArray(points) ? points : []) {
-      if (kept.length >= cap) break;
-      const checked = checkPoint(raw, sources, maxLength);
-      if (checked) kept.push(checked);
-    }
-    return kept;
-  };
+export function checkPoints(
+  points: Point[],
+  sourceTexts: string[],
+  maxLength: number,
+  cap: number
+): Point[] {
+  const sources = normalisedSources(sourceTexts);
+  const kept: Point[] = [];
+  for (const raw of Array.isArray(points) ? points : []) {
+    if (kept.length >= cap) break;
+    const checked = checkPoint(raw, sources, maxLength);
+    if (checked) kept.push(checked);
+  }
+  return kept;
+}
+
+export function checkDraft(draft: Draft, sourceTexts: string[], published: string): Draft {
+  const sources = normalisedSources(sourceTexts);
 
   const dates: CardDate[] = [];
   for (const raw of Array.isArray(draft.dates) ? draft.dates : []) {
@@ -303,8 +313,8 @@ export function checkDraft(draft: Draft, sourceTexts: string[], published: strin
 
   return {
     headline,
-    whatChanges: pickPoints(draft.whatChanges, 400, 4),
-    whoIsAffected: pickPoints(draft.whoIsAffected, 400, 3),
+    whatChanges: checkPoints(draft.whatChanges, sourceTexts, 400, 4),
+    whoIsAffected: checkPoints(draft.whoIsAffected, sourceTexts, 400, 3),
     dates,
     category: draft.category,
   };
@@ -327,7 +337,12 @@ function dateArrived(date: string, today: string): boolean {
   return todayParts.year > parsed.year;
 }
 
-function selectedStarts(sources: CardSource[], dates: CardDate[]): CardDate[] {
+const PLAN_SOURCE_KINDS: CardSource['kind'][] = ['budget', 'bill', 'consultation'];
+
+function selectedStartsWithSource(
+  sources: CardSource[],
+  dates: CardDate[]
+): { starts: CardDate[]; source?: CardSource } {
   const newest = sources[sources.length - 1];
   const anyKeyed = dates.some(date => typeof date.unitKey === 'string');
   const belongs = (date: CardDate, source: CardSource): boolean => {
@@ -343,9 +358,9 @@ function selectedStarts(sources: CardSource[], dates: CardDate[]): CardDate[] {
         isFullDate(date.date) &&
         belongs(date, source)
     );
-    if (starts.length > 0) return starts;
+    if (starts.length > 0) return { starts, source };
   }
-  return [];
+  return { starts: [] };
 }
 
 function newestOfKinds(sources: CardSource[], kinds: CardSource['kind'][]): CardSource | undefined {
@@ -361,9 +376,13 @@ const PLAN_WORDS = /\b(will|would|plans?|planned|propose[ds]?|announced|consult\
 export function statusOf(card: StoredCard, today: string): Status {
   const sources = Array.isArray(card.sources) ? card.sources : [];
   const dates = Array.isArray(card.dates) ? card.dates : [];
-  const starts = selectedStarts(sources, dates);
+  const { starts, source: startSource } = selectedStartsWithSource(sources, dates);
+  const planStart = startSource !== undefined && PLAN_SOURCE_KINDS.includes(startSource.kind);
   const hasRulesOrAct = sources.some(source => source.kind === 'rules' || source.kind === 'act');
 
+  if (planStart && starts.length > 0) {
+    return 'Proposed';
+  }
   if (starts.length > 0 && starts.some(date => dateArrived(date.date, today))) {
     return 'Active';
   }
@@ -496,14 +515,31 @@ function buildNextSteps(
   status: Status,
   today: string
 ): string {
+  const { source: startSource } = selectedStartsWithSource(sources, dates);
+  const planStart = startSource !== undefined && PLAN_SOURCE_KINDS.includes(startSource.kind);
   const earliestStart = earliestDate(starts.map(date => date.date));
   let base: string;
-  if (earliestStart) {
+  if (earliestStart && planStart) {
+    base = `Planned to apply from ${formatLongDate(earliestStart)}. The law is not in place on the official page yet.`;
+  } else if (earliestStart) {
     base = dateArrived(earliestStart, today)
       ? `In force since ${formatLongDate(earliestStart)}.`
       : `Starts on ${formatLongDate(earliestStart)}.`;
   } else if (status === 'Proposed') {
-    base = 'No start date on the official page yet.';
+    const partialStarts = dates
+      .filter(
+        date =>
+          date &&
+          date.kind === 'starts' &&
+          parseDateValue(date.date) !== null &&
+          !isFullDate(date.date)
+      )
+      .map(date => date.date);
+    const earliestPartial = earliestDate(partialStarts);
+    base =
+      earliestPartial && !dateArrived(earliestPartial, today)
+        ? `Planned for ${formatLongDate(earliestPartial)}. No exact start date on the official page yet.`
+        : 'No start date on the official page yet.';
   } else {
     const ruleSource = newestOfKinds(sources, ['rules', 'act']);
     const ruleDates =
@@ -548,10 +584,14 @@ export function toNewsItem(card: StoredCard, today: string): NewsItem {
   const whoIsAffected = Array.isArray(card.whoIsAffected) ? card.whoIsAffected : [];
   const newestSource = sources.length > 0 ? sources[sources.length - 1] : undefined;
   const status = statusOf(card, today);
-  const starts = selectedStarts(sources, dates);
+  const startSelection = selectedStartsWithSource(sources, dates);
+  const starts = startSelection.starts;
+  const planStart =
+    startSelection.source !== undefined &&
+    PLAN_SOURCE_KINDS.includes(startSelection.source.kind);
   const earliestStart = earliestDate(starts.map(date => date.date));
   const date = earliestStart
-    ? `Effective ${formatLongDate(earliestStart)}`
+    ? `${planStart ? 'Planned from' : 'Effective'} ${formatLongDate(earliestStart)}`
     : newestSource
       ? `Published ${formatLongDate(newestSource.published)}`
       : '';

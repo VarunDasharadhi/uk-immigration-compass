@@ -840,3 +840,71 @@ test('test_7_free_calls_do_not_count_against_caps_and_a_free_rate_limit_does_not
     config.claudeWriter = true;
   }
 });
+
+test('test_20_a_list_of_smaller_changes_is_never_sent_to_a_model', async () => {
+  const { doc, units } = fixtureUnits('hc791', '2026-12-10');
+  const minor = units.find(unit => unit.minor) as ChangeUnit;
+  const writeCard = jest.fn(async () => makeWriteResult());
+  const store: CardStore = { cards: [], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  const { save } = makeSave();
+  const run = (unit: ChangeUnit, updatedAt: string) =>
+    processDocuments({
+      since: '2025-12-23',
+      store,
+      state,
+      save,
+      deps: makeDeps({
+        listDocuments: async () => [{ ...doc, updatedAt }],
+        fetchUnits: async () => [{ ...unit, updatedAt }],
+        writeCard,
+        writerReady: () => true,
+      }),
+      budget: { deadlineMs: 1_000_000, maxUnits: 100 },
+    });
+
+  await run(minor, doc.updatedAt);
+  expect(store.cards).toHaveLength(1);
+  expect(store.cards[0].title).toBe('Smaller rule changes of 10 December 2026 (HC 791)');
+  expect(store.cards[0].whatChanges).toEqual([]);
+  expect(state.units[minor.key].state).toBe('done');
+
+  await run({ ...minor, text: 'Appendix Example: a new line' }, '2026-12-28T00:00:00.000Z');
+  expect(store.cards).toHaveLength(1);
+  expect(store.cards[0].officialText).toContain('Appendix Example: a new line');
+  expect(writeCard).not.toHaveBeenCalled();
+});
+
+test('test_21_a_kept_title_survives_a_newer_page', async () => {
+  const first = makeDoc();
+  const newer = makeDoc({
+    url: 'https://www.gov.uk/government/news/example-b',
+    title: 'A newer headline',
+    published: '2026-02-01',
+    updatedAt: '2026-02-01T00:00:00.000Z',
+  });
+  const store: CardStore = { cards: [], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  const { save } = makeSave();
+  const run = (docs: OfficialDoc[], same: string | null) =>
+    processDocuments({
+      since: '2025-12-23',
+      store,
+      state,
+      save,
+      deps: makeDeps({
+        listDocuments: async () => docs,
+        writeCard: async () => makeWriteResult(),
+        writerReady: () => true,
+        findSame: async () => (same ? { result: 'same', cardId: same } : { result: 'new' }),
+      }),
+      budget: { deadlineMs: 1_000_000, maxUnits: 100 },
+    });
+  await run([first], null);
+  store.cards[0].title = 'Example Bill: the whole subject';
+  store.cards[0].keepTitle = true;
+  await run([first, newer], store.cards[0].id);
+  expect(store.cards).toHaveLength(1);
+  expect(store.cards[0].sources).toHaveLength(2);
+  expect(store.cards[0].title).toBe('Example Bill: the whole subject');
+});

@@ -1,10 +1,10 @@
-import { checkDraft, parseDraft } from './card.js';
+import { checkDraft, checkPoints, parseDraft } from './card.js';
 import type { Draft } from './card.js';
 import { checkerChain, writerChain } from './chains.js';
 import { askModel, ModelError } from './models.js';
 import type { ModelId } from './models.js';
 import { officialStart } from './officialStart.js';
-import { CHECK_PROMPT, DRAFT_PROMPT } from './prompts.js';
+import { CHECK_PROMPT, DRAFT_PROMPT, OMIT_PROMPT } from './prompts.js';
 import type { CardDate, ChangeUnit, Point } from './types.js';
 
 export type Ask = typeof askModel;
@@ -19,6 +19,15 @@ const POINT_SCHEMA = {
   properties: {
     text: { type: 'string' },
     quote: { type: 'string' },
+  },
+};
+
+const OMIT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['missing'],
+  properties: {
+    missing: { type: 'array', items: POINT_SCHEMA },
   },
 };
 
@@ -140,6 +149,18 @@ type LineRef =
   | { type: 'who'; id: string; text: string; index: number }
   | { type: 'date'; id: string; text: string; index: number };
 
+function parseMissing(reply: unknown): Point[] | null {
+  if (!isRecord(reply) || !Array.isArray(reply.missing)) return null;
+  const points: Point[] = [];
+  for (const raw of reply.missing) {
+    if (!isRecord(raw) || typeof raw.text !== 'string' || typeof raw.quote !== 'string') {
+      return null;
+    }
+    points.push({ text: raw.text, quote: raw.quote });
+  }
+  return points;
+}
+
 function parseCheckerVerdicts(
   reply: unknown,
   ids: string[]
@@ -196,6 +217,30 @@ async function fromWriter(
   draft.whoIsAffected = draft.whoIsAffected.filter(fromBody);
   if (!fromBody(draft.headline)) draft.headline = { ...draft.headline, text: '' };
   const hadChanges = parsed.whatChanges.length > 0;
+  if (hadChanges) {
+    // The writer names what it left out: the checker must not check its own words.
+    const omitCard = `<card>
+headline: ${draft.headline.text}
+points:
+${draft.whatChanges.map(point => `- ${point.text}`).join('\n')}
+people:
+${draft.whoIsAffected.map(point => `- ${point.text}`).join('\n')}
+dates:
+${draft.dates.map(date => `- ${date.date} [${date.kind}]: ${date.event}`).join('\n')}
+</card>`;
+    const omissionReply = await ask(writer, {
+      system: OMIT_PROMPT,
+      user: `${texts}\n\n${omitCard}`,
+      schema: OMIT_SCHEMA,
+      effort: 'medium',
+    });
+    const missing = parseMissing(omissionReply);
+    if (!missing) return null;
+    const extra = checkPoints(missing, sourceTexts, 400, 4)
+      .filter(fromBody)
+      .filter(point => !draft.whatChanges.some(existing => existing.text === point.text));
+    draft.whatChanges = [...draft.whatChanges, ...extra];
+  }
 
   const keyedDates: CardDate[] = draft.dates.map(date => {
     const unitKey = unitKeyForQuote(date.quote, units);

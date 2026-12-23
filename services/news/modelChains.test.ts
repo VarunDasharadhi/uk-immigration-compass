@@ -8,7 +8,7 @@ import modelsConfig from '../../data/news-models.json';
 import { checkerChain, writerChain } from './chains.js';
 import { ModelError, isModelId } from './models.js';
 import { processDocuments } from './run.js';
-import { CHECK_PROMPT, DRAFT_PROMPT } from './prompts.js';
+import { CHECK_PROMPT, DRAFT_PROMPT, OMIT_PROMPT } from './prompts.js';
 import { findSame } from './same.js';
 import type { Ask } from './write.js';
 import { writeCard, writerReady } from './write.js';
@@ -154,6 +154,7 @@ test('test_2_free_writer_rate_limit_then_fatal_then_failing_card_then_claude_wri
       }
       return validDraft();
     }
+    if (request.system === OMIT_PROMPT) return { missing: [] };
     return checkerReply(request.user);
   });
 
@@ -162,6 +163,7 @@ test('test_2_free_writer_rate_limit_then_fatal_then_failing_card_then_claude_wri
   expect(ask.mock.calls.map(call => call[0])).toEqual([
     QWEN,
     CF_GEMMA,
+    OPENROUTER_NEMOTRON,
     OPENROUTER_NEMOTRON,
     'claude-haiku-5-5',
     'claude-sonnet-5-6',

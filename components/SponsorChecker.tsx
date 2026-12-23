@@ -493,7 +493,7 @@ export const SponsorChecker: React.FC = () => {
             </h3>
             <p className="text-xs text-slate-400 mb-6 leading-relaxed border-b border-slate-800 pb-4">
               {movements && movements.date
-                ? `On ${formatMovementDate(movements.date)}: ${movements.addedTotal.toLocaleString('en-GB')} added and ${movements.removedTotal.toLocaleString('en-GB')} removed from the sponsor register. A selection is shown.`
+                ? `Recent changes to the sponsor register, up to ${formatMovementDate(movements.date)}. A selection is shown.`
                 : 'The latest companies added to and removed from the official sponsor register.'}
             </p>
 

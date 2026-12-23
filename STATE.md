@@ -12,14 +12,28 @@ deleting it. Never describe uncommitted work here, `git status` covers that live
 UK Immigration Compass: official GOV.UK immigration news and rule changes, a sponsor-license
 checker, a browsable, industry-filterable sponsor directory and Parliament petitions. React 18 + Vite + TypeScript
 frontend, Express (`server.js`) locally, Vercel functions (`api/`) in production. The only AI is
-the optional nightly Claude summary (`services/explain.ts`), off unless `ANTHROPIC_API_KEY` is set. No Firebase or GCP dependency despite the leftover
+the nightly news job (`services/news/`), off unless `ANTHROPIC_API_KEY` is set. No Firebase or GCP dependency despite the leftover
 `firebase.json`, that path was removed. Has its own GitHub remote, `main` branch.
 
 ## Where the code stands
 
-From 2026-12-23: news is read from GOV.UK with no AI; the letter tool and new email sign-ups are
-off; no digest is sent (the email alerts notes below are history); previews only read the shared
-cache; `/api/health` shows when each nightly step last succeeded.
+Branch for review (cut from `main` on 2026-12-23; check git for whether it is merged):
+
+- News: `services/news/` reads GOV.UK, cuts each Statement of Changes into its separate changes and
+  keeps one card per real change. Code works out dates and status on every read.
+- Writing a card: Claude Sonnet drafts, Sonnet is asked again what deadline, limit or consequence was
+  left out, code checks every quote and number, Claude Haiku checks every line. A list of smaller
+  changes is shown as GOV.UK lists it and never goes to a model.
+- Caps: 60 cards a month (at most 120 Sonnet calls), 600 Haiku calls a month. No key means no calls.
+- `data/news-seed.json` holds the first 12 months of cards. It is shown until the nightly job has
+  saved cards to Redis (`news:cards:v1`).
+- Nightly: `/api/cron/refresh` at 00:00 UTC, then `?step=news` at 03:00, 04:00 and 05:00 UTC.
+  `/api/health` shows when each step last succeeded.
+- Backup page reader (Firecrawl, then Apify) is off until its keys are set.
+- Sponsor movements show names and a date but no totals: the source records the register more than
+  once on some days, so a total depends on when our copy was made.
+- The letter tool and email sign-ups are off and no digest is sent, so the email notes below are
+  history. Preview deploys only read the shared cache.
 
 `origin/main` includes the reviewed archive indexing fix `cbd22d4` and its deployment
 checkpoint (2026-09-24). The 2026-09-13 baseline recorded per-page view analytics, the
@@ -101,4 +115,4 @@ English, no em dashes, professional navy look (bright cyan and flag colours both
 Verification gate: `npm test` (jest), `npm run type-check` (`tsc --noEmit`), `npm run lint`
 (`eslint src --ext .ts,.tsx`). All three are real, codified npm scripts.
 
-Last verified: 2026-09-24
+Last verified: 2026-12-23 (news and sponsor parts; the rest 2026-09-24)
