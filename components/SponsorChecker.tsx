@@ -112,7 +112,7 @@ export const SponsorChecker: React.FC = () => {
     return buildOpenRolesLinks(result!.companyName);
   }, [result, isConfirmedResult]);
 
-  const runSearch = async (name: string) => {
+  const runSearch = async (name: string, town?: string) => {
     if (!name.trim()) return;
 
     setLoading(true);
@@ -120,7 +120,9 @@ export const SponsorChecker: React.FC = () => {
     setSearchError(null);
 
     try {
-      const data = await apiClient.checkSponsor(name) as SponsorCheckResult;
+      const data = (town
+        ? await apiClient.checkSponsor(name, town)
+        : await apiClient.checkSponsor(name)) as SponsorCheckResult;
       setResult(data);
       // Demand signal: a completed licence check, with what it found.
       track('sponsor_check', { found: String(data.status) });
@@ -137,17 +139,17 @@ export const SponsorChecker: React.FC = () => {
     runSearch(searchTerm);
   };
 
-  const handleCandidateSelect = (candidateName: string) => {
+  const handleCandidateSelect = (candidateName: string, town?: string) => {
     setSearchTerm(candidateName);
-    runSearch(candidateName);
+    runSearch(candidateName, town);
   };
 
-  const handleDirectorySelect = (companyName: string) => {
+  const handleDirectorySelect = (companyName: string, town?: string) => {
     directoryScrollY.current = window.scrollY;
     setFromDirectory(true);
     setView('check');
     setSearchTerm(companyName);
-    runSearch(companyName);
+    runSearch(companyName, town);
     window.scrollTo(0, 0);
   };
 
@@ -450,14 +452,16 @@ export const SponsorChecker: React.FC = () => {
                       {result.candidates.length === 1 ? 'Possible match' : 'Possible matches'}
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-                      No exact entry was found for "{searchTerm}". These are similarly named. Pick the one you meant and we'll check its confirmed status.
+                      {result.status === 'Not Found' && result.notes.startsWith('We are not sure which company is meant')
+                        ? 'More than one organisation has this name. Choose the town.'
+                        : `No exact entry was found for "${searchTerm}". These are similarly named. Pick the one you meant and we'll check its confirmed status.`}
                     </p>
                     <div className="space-y-2">
                       {result.candidates.map((candidate, i) => (
                         <button
                           key={i}
                           type="button"
-                          onClick={() => handleCandidateSelect(candidate.name)}
+                          onClick={() => handleCandidateSelect(candidate.name, candidate.town)}
                           className="w-full text-left p-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 transition-colors flex items-center justify-between gap-4 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-blue-950/30 dark:hover:border-blue-700"
                         >
                           <div>

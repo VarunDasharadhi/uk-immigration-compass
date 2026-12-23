@@ -413,6 +413,58 @@ function unitsInWindow(doc: OfficialDoc, units: ChangeUnit[], since: string): Ch
   });
 }
 
+const MONTH_NUMBER: Record<string, string> = {
+  january: '01',
+  february: '02',
+  march: '03',
+  april: '04',
+  may: '05',
+  june: '06',
+  july: '07',
+  august: '08',
+  september: '09',
+  october: '10',
+  november: '11',
+  december: '12',
+};
+
+const TEXT_DATE =
+  /\b(\d{4})-(\d{2})(?:-(\d{2}))?\b|\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\b|\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\b/gi;
+
+function textHasDateInWindow(text: string, since: string): boolean {
+  TEXT_DATE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TEXT_DATE.exec(text))) {
+    let date: string | null = null;
+    if (match[1] && match[2]) {
+      const month = Number(match[2]);
+      if (month >= 1 && month <= 12) {
+        date = match[3] ? `${match[1]}-${match[2]}-${match[3]}` : `${match[1]}-${match[2]}`;
+      }
+    } else if (match[4] && match[5] && match[6]) {
+      const month = MONTH_NUMBER[match[5].toLowerCase()];
+      if (month) date = `${match[6]}-${month}-${match[4].padStart(2, '0')}`;
+    } else if (match[7] && match[8] && match[9]) {
+      const month = MONTH_NUMBER[match[7].toLowerCase()];
+      if (month) date = `${match[9]}-${month}-${match[8].padStart(2, '0')}`;
+    } else if (match[10] && match[11]) {
+      const month = MONTH_NUMBER[match[10].toLowerCase()];
+      if (month) date = `${match[11]}-${month}`;
+    }
+    if (date && dateOnOrAfter(date, since)) return true;
+  }
+  return false;
+}
+
+function unitHasDateInWindow(unit: ChangeUnit, since: string): boolean {
+  const start = officialStart(unit);
+  if (start && dateOnOrAfter(start.date, since)) return true;
+  if (Array.isArray(unit.ruleDates) && unit.ruleDates.some(date => dateOnOrAfter(date, since))) {
+    return true;
+  }
+  return textHasDateInWindow(unit.text, since) || textHasDateInWindow(unit.startText, since);
+}
+
 function compareCardsNewestFirst(left: StoredCard, right: StoredCard): number {
   const leftDate = newestPublished(left);
   const rightDate = newestPublished(right);
@@ -656,6 +708,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
         allowed = await budget.beforeWriting();
       } catch (err) {
         if (modelErrorKind(err) === 'time-budget') {
+          if (hadText && gotNewer) card.needsWriting = true;
           return { kind: 'stop', skipped: 'time-budget' };
         }
         console.error('[NewsRun] beforeWriting failed:', err);
@@ -673,6 +726,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
     } catch (err) {
       const kind = modelErrorKind(err);
       if (kind === 'time-budget') {
+        if (hadText && gotNewer) card.needsWriting = true;
         return { kind: 'stop', skipped: 'time-budget' };
       }
       if (kind === 'rate-limit') {
@@ -691,6 +745,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
       }
       console.error('[NewsRun] Writer failed:', err);
       setUnitOfficialOnly(state, trigger, card, state.units[trigger.key]?.attempts ?? 0);
+      if (hadText && gotNewer) card.needsWriting = true;
       return { kind: 'stop', skipped: 'writer-error' };
     }
 
@@ -821,6 +876,16 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
         );
       }
 
+      if (
+        !knownCard &&
+        unit.kind !== 'rules' &&
+        unit.published < since &&
+        !unitHasDateInWindow(unit, since)
+      ) {
+        unitsWorked += 1;
+        continue;
+      }
+
       if (knownCard) {
         if (
           !textChanged &&
@@ -928,6 +993,12 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
           if (!(await persist())) return { ...counts, skipped: 'storage-error' };
           saved = true;
           continue;
+        }
+
+        if (state.units[unit.key]) {
+          const reset: UnitState = { ...state.units[unit.key], attempts: 0 };
+          delete reset.lastTried;
+          state.units[unit.key] = reset;
         }
 
         if (sameResult.result === 'same') {

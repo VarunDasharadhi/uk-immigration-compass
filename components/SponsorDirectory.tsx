@@ -41,7 +41,7 @@ export function clearSponsorDirectoryCache(): void {
 }
 
 interface SponsorDirectoryProps {
-  onSelectCompany: (name: string) => void;
+  onSelectCompany: (name: string, town?: string) => void;
 }
 
 export const SponsorDirectory: React.FC<SponsorDirectoryProps> = ({ onSelectCompany }) => {
@@ -242,7 +242,7 @@ export const SponsorDirectory: React.FC<SponsorDirectoryProps> = ({ onSelectComp
               <Reveal key={`${item.name}-${i}`} delay={(i % 3) * 80} className="h-full">
               <button
                 type="button"
-                onClick={() => onSelectCompany(item.name)}
+                onClick={() => onSelectCompany(item.name, item.town)}
                 aria-label={`Check ${item.name}`}
                 className="h-full w-full flex flex-col text-left bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm hover:shadow-md hover:border-blue-200 dark:hover:border-blue-700 transition-all group"
               >

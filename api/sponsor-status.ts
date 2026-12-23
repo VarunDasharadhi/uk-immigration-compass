@@ -9,6 +9,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!companyName) {
     return res.status(400).json({ error: 'companyName query param is required' });
   }
+  const town = String(req.query.town || '').trim();
+  if (town.length > 100) {
+    return res.status(400).json({ error: 'town query param must be 100 characters or fewer' });
+  }
   const { allowed } = await checkRateLimit(`sponsor-status:${clientKey(req)}`);
   if (!allowed) {
     return res.status(429).json({ error: 'Too many requests. Please try again in a minute.' });
@@ -18,7 +22,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // isolated from the cron job that normally populates them — load them
     // into this instance first if they aren't here yet.
     await aiService.ensureSponsorDataLoaded();
-    const data = await aiService.checkSponsor(companyName);
+    const data = await aiService.checkSponsor(companyName, town || undefined);
     // Cache per-company results. Was s-maxage=3600, the only endpoint left on
     // an hourly edge TTL: the revalidation blocked instead of serving stale, so
     // the first visitor after every hour paid the full register download (8.5s

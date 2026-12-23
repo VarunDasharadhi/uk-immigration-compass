@@ -86,7 +86,7 @@ describe('SponsorDirectory', () => {
 
     await user.click(screen.getByRole('button', { name: 'Check Tesco Stores Ltd' }));
 
-    expect(onSelectCompany).toHaveBeenCalledWith('Tesco Stores Ltd');
+    expect(onSelectCompany).toHaveBeenCalledWith('Tesco Stores Ltd', 'Welwyn Garden City');
   });
 
   it('debounces the search box before refetching with the query', async () => {

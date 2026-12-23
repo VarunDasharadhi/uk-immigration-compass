@@ -131,11 +131,13 @@ class ApiClient {
   /**
    * Check sponsor status
    */
-  async checkSponsor(companyName: string): Promise<SponsorCheckResult> {
+  async checkSponsor(companyName: string, town?: string): Promise<SponsorCheckResult> {
+    const place = typeof town === 'string' ? town.trim() : '';
+    const townQuery = place ? `&town=${encodeURIComponent(place)}` : '';
     return this.fetch<SponsorCheckResult>(
-      `/api/sponsor-status?companyName=${encodeURIComponent(companyName)}`,
+      `/api/sponsor-status?companyName=${encodeURIComponent(companyName)}${townQuery}`,
       { method: 'GET' },
-      `sponsor:${companyName}`
+      `sponsor:${companyName}:${place}`
     );
   }
 

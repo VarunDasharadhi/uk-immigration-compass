@@ -431,3 +431,70 @@ describe('multi-town bare names', () => {
     );
   });
 });
+
+describe('town choices and shared names', () => {
+  it('test_g3_chosen_town_narrows_exact_matches_routes_and_cache_keys', async () => {
+    const { mod, cache } = await setup({
+      register: [
+        { name: 'Riverside Practice', town: 'Bristol', route: 'Skilled Worker' },
+        { name: 'Riverside Practice', town: 'Bristol', route: 'Graduate' },
+        { name: 'Riverside Practice', town: 'Leeds', route: 'Student' },
+      ],
+    });
+
+    const notSure = await mod.checkSponsor('Riverside Practice');
+    expect(notSure.status).toBe('Not Found');
+    expect((notSure.candidates ?? []).map(c => c.town).sort()).toEqual(['Bristol', 'Leeds']);
+
+    const leeds = await mod.checkSponsor('Riverside Practice', '  LEEDS  ');
+    expect(leeds.status).toBe('Licensed');
+    expect(leeds.town).toBe('Leeds');
+    expect(leeds.routes).toEqual(['Student']);
+
+    const bristol = await mod.checkSponsor('Riverside Practice', 'Bristol');
+    expect(bristol.status).toBe('Licensed');
+    expect(bristol.town).toBe('Bristol');
+    expect(bristol.routes.sort()).toEqual(['Graduate', 'Skilled Worker']);
+
+    const ignoredTown = await mod.checkSponsor('Riverside Practice', 'Glasgow');
+    expect(ignoredTown.status).toBe('Not Found');
+    expect((ignoredTown.candidates ?? []).map(c => c.town).sort()).toEqual(['Bristol', 'Leeds']);
+
+    const keys = cache.set.mock.calls
+      .map(call => String(call[0]))
+      .filter(key => key.startsWith('sponsor:'));
+    expect(keys.some(key => key.endsWith(':leeds'))).toBe(true);
+    expect(keys.some(key => key.endsWith(':bristol'))).toBe(true);
+    expect(keys.some(key => key.endsWith(':glasgow'))).toBe(true);
+  });
+
+  it('test_g4_bare_exact_name_next_to_company_form_is_not_sure_one_per_name_and_town', async () => {
+    const { mod } = await setup({
+      register: [
+        { name: 'Acme', town: 'Leeds', route: 'Skilled Worker' },
+        { name: 'Acme', town: 'Leeds', route: 'Student' },
+        { name: 'Acme Ltd', town: 'Leeds', route: 'Skilled Worker' },
+        { name: 'Acme Limited', town: 'Bristol', route: 'Skilled Worker' },
+        { name: 'Acme LLP', town: 'London', route: 'Skilled Worker' },
+      ],
+    });
+
+    const bare = await mod.checkSponsor('Acme');
+    expect(bare.status).toBe('Not Found');
+    expect(bare.notes).toMatch(/not sure/i);
+    const choices = (bare.candidates ?? []).map(c => `${c.name}|${c.town}`).sort();
+    expect(choices).toEqual(['Acme Ltd|Leeds', 'Acme Limited|Bristol', 'Acme LLP|London', 'Acme|Leeds'].sort());
+
+    const withForm = await mod.checkSponsor('Acme Ltd');
+    expect(withForm.status).toBe('Licensed');
+    expect(withForm.companyName).toBe('Acme Ltd');
+
+    const inLeeds = await mod.checkSponsor('Acme', 'Leeds');
+    expect(inLeeds.status).toBe('Not Found');
+    expect((inLeeds.candidates ?? []).map(c => c.name).sort()).toEqual(['Acme', 'Acme Ltd']);
+
+    const inBristol = await mod.checkSponsor('Acme', 'Bristol');
+    expect(inBristol.status).toBe('Licensed');
+    expect(inBristol.companyName).toBe('Acme Limited');
+  });
+});

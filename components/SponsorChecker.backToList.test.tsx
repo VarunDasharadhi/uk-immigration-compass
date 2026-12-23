@@ -102,4 +102,18 @@ describe('SponsorChecker - back to the sponsor list', () => {
     // A completed check is the demand signal we track.
     expect(track).toHaveBeenCalledWith('sponsor_check', { found: 'Licensed' });
   });
+  it('test_g3_directory_click_sends_the_town_with_the_name', async () => {
+    const user = userEvent.setup();
+    render(<SponsorChecker />);
+
+    await user.click(screen.getByRole('tab', { name: /Browse Sponsors/i }));
+    expect(await screen.findByText('Tesco Stores Ltd')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Check Tesco Stores Ltd' }));
+    await waitFor(() =>
+      expect(apiClient.checkSponsor).toHaveBeenLastCalledWith(
+        'Tesco Stores Ltd',
+        'Welwyn Garden City'
+      )
+    );
+  });
 });

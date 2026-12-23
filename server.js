@@ -131,8 +131,12 @@ app.get('/api/sponsor-status', async (req, res) => {
   if (!companyName) {
     return res.status(400).json({ error: 'companyName query param is required' });
   }
+  const town = String(req.query.town || '').trim();
+  if (town.length > 100) {
+    return res.status(400).json({ error: 'town query param must be 100 characters or fewer' });
+  }
   try {
-    const data = await aiService.checkSponsor(companyName);
+    const data = await aiService.checkSponsor(companyName, town || undefined);
     res.json(data);
   } catch (err) {
     console.error('[/api/sponsor-status]', err);

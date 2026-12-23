@@ -1183,3 +1183,263 @@ test('test_f9_old_rules_are_kept_on_card_sources_when_a_unit_updates', async () 
   expect(store.cards).toHaveLength(1);
   expect(store.cards[0].sources[0].oldRules).toEqual({ '2027-01-27': 'application' });
 });
+
+function timeBudgetError() {
+  return Object.assign(new Error('time-budget'), { kind: 'time-budget' });
+}
+
+function existingWrittenCard(unit: ChangeUnit): StoredCard {
+  return {
+    id: cardIdFor(unit.key),
+    title: 'Already written card',
+    category: 'Work',
+    whatChanges: [{ text: 'Old checked point.', quote: unit.text }],
+    whoIsAffected: [],
+    dates: [],
+    sources: [
+      {
+        unitKey: unit.key,
+        url: unit.url,
+        title: unit.docTitle,
+        kind: unit.kind,
+        published: unit.published,
+        ruleDates: [],
+      },
+    ],
+    officialText: unit.text,
+    writer: 'claude-sonnet-5-6',
+    createdAt: fixedNow.toISOString(),
+    updatedAt: fixedNow.toISOString(),
+  };
+}
+
+async function runMergedNewerPageCase(mode: 'before-writing' | 'write-time-budget' | 'writer-error') {
+  const docA = makeDoc({ url: 'https://www.gov.uk/government/news/a', published: '2026-01-01' });
+  const docB = makeDoc({
+    url: 'https://www.gov.uk/government/news/b',
+    title: 'Newer page about the same change',
+    published: '2026-02-01',
+    updatedAt: '2026-02-01T00:00:00.000Z',
+  });
+  const unitA = makeUnit(docA);
+  const unitB = makeUnit(docB, { text: 'Newer official page text about the change.' });
+  const store: CardStore = { cards: [existingWrittenCard(unitA)], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  const cardId = store.cards[0].id;
+  let calls = 0;
+  const writeCard = jest.fn(async () => {
+    calls += 1;
+    if (calls === 1 && mode === 'write-time-budget') throw timeBudgetError();
+    if (calls === 1 && mode === 'writer-error') throw new Error('writer failed');
+    return makeWriteResult('Checked point from both pages.');
+  });
+  const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const deps = makeDeps({
+      listDocuments: async () => [docB],
+      fetchUnits: async () => [unitB],
+      findSame: async () => ({ result: 'same' as const, cardId }),
+      writeCard,
+      writerReady: () => true,
+    });
+    const first = await processDocuments({
+      since: '2025-12-23',
+      store,
+      state,
+      save: jest.fn(),
+      deps,
+      budget: {
+        deadlineMs: 10_000_000,
+        maxUnits: 10_000,
+        beforeWriting:
+          mode === 'before-writing'
+            ? async () => {
+                throw timeBudgetError();
+              }
+            : undefined,
+      },
+    });
+    expect(first.skipped).toBe(mode === 'writer-error' ? 'writer-error' : 'time-budget');
+    expect(store.cards[0].needsWriting).toBe(true);
+    expect(writeCard).toHaveBeenCalledTimes(mode === 'before-writing' ? 0 : 1);
+
+    const second = await processDocuments({
+      since: '2025-12-23',
+      store,
+      state,
+      save: jest.fn(),
+      deps,
+      budget: { deadlineMs: 10_000_000, maxUnits: 10_000 },
+    });
+    expect(second.skipped).toBeNull();
+    expect(store.cards[0].needsWriting).toBeUndefined();
+    expect(store.cards[0].whatChanges[0].text).toBe('Checked point from both pages.');
+    expect(writeCard).toHaveBeenLastCalledWith(expect.any(Array));
+  } finally {
+    errorSpy.mockRestore();
+  }
+}
+
+test('test_g1_merged_page_saves_needs_writing_when_before_writing_times_out', async () => {
+  await runMergedNewerPageCase('before-writing');
+});
+
+test('test_g1_merged_page_saves_needs_writing_when_write_call_times_out', async () => {
+  await runMergedNewerPageCase('write-time-budget');
+});
+
+test('test_g1_merged_page_saves_needs_writing_when_writer_errors', async () => {
+  await runMergedNewerPageCase('writer-error');
+});
+
+test('test_g2_held_attempts_reset_when_find_same_answers_same_or_new', async () => {
+  const doc = makeDoc({ url: 'https://www.gov.uk/government/news/held', published: '2026-02-01' });
+  const unit = makeUnit(doc);
+
+  for (const answer of ['new', 'same'] as const) {
+    const otherUnit = makeUnit(makeDoc({ url: 'https://www.gov.uk/government/news/other' }), {
+      heading: 'Other change',
+      key: 'https://www.gov.uk/government/news/other#other-change',
+    });
+    const existingCard = existingWrittenCard(otherUnit);
+    const store: CardStore = { cards: answer === 'same' ? [existingCard] : [], checkedAt: '' };
+    const state: NewsState = {
+      units: {
+        [unit.key]: {
+          updatedAt: doc.updatedAt,
+          state: 'held',
+          cardId: null,
+          attempts: 4,
+          textHash: unitTextHash(unit),
+        },
+      },
+      docs: {},
+    };
+    const writeCard = jest.fn(async () => null);
+    const deps = makeDeps({
+      listDocuments: async () => [doc],
+      fetchUnits: async () => [unit],
+      findSame: async () =>
+        answer === 'same'
+          ? { result: 'same' as const, cardId: existingCard.id }
+          : { result: 'new' as const },
+      writeCard,
+      writerReady: () => true,
+      now: () => new Date('2026-12-24T12:00:00.000Z'),
+    });
+    await processDocuments({
+      since: '2025-12-23',
+      store,
+      state,
+      save: jest.fn(),
+      deps,
+      budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+    });
+    expect(writeCard).toHaveBeenCalledTimes(1);
+    expect(state.units[unit.key].attempts).toBe(1);
+  }
+});
+
+test('test_g5_old_news_page_without_a_date_in_the_window_is_skipped_before_find_same', async () => {
+  const doc = makeDoc({
+    url: 'https://www.gov.uk/government/news/old-story',
+    published: '2024-01-05',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  });
+  const unit = makeUnit(doc, { text: 'The fee stays at 100 pounds for applicants.' });
+  const findSame = jest.fn(async () => ({ result: 'new' as const }));
+  const writeCard = jest.fn(async () => makeWriteResult());
+  const store: CardStore = { cards: [], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  const result = await processDocuments({
+    since: '2025-12-23',
+    store,
+    state,
+    save: jest.fn(),
+    deps: makeDeps({
+      listDocuments: async () => [doc],
+      fetchUnits: async () => [unit],
+      findSame,
+      writeCard,
+      writerReady: () => true,
+    }),
+    budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+  });
+  expect(result).toMatchObject({ added: 0, written: 0, skipped: null });
+  expect(findSame).not.toHaveBeenCalled();
+  expect(writeCard).not.toHaveBeenCalled();
+  expect(store.cards).toHaveLength(0);
+});
+
+test('test_g5_old_news_page_that_joins_an_existing_card_by_unit_key_still_updates', async () => {
+  const doc = makeDoc({
+    url: 'https://www.gov.uk/government/news/old-joining',
+    published: '2024-01-05',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  });
+  const unit = makeUnit(doc, { text: 'New official wording with no window date.' });
+  const cardId = 'gov-existing-card';
+  const existing: StoredCard = {
+    id: cardId,
+    title: 'Existing card',
+    category: 'Work',
+    whatChanges: [{ text: 'Old checked point.', quote: 'Old quote.' }],
+    whoIsAffected: [],
+    dates: [],
+    sources: [
+      {
+        unitKey: unit.key,
+        url: unit.url,
+        title: unit.docTitle,
+        kind: unit.kind,
+        published: unit.published,
+        ruleDates: [],
+      },
+      {
+        unitKey: 'https://www.gov.uk/government/news/recent#change',
+        url: 'https://www.gov.uk/government/news/recent',
+        title: 'Recent page',
+        kind: 'news',
+        published: '2026-02-01',
+        ruleDates: [],
+      },
+    ],
+    officialText: 'Old text.',
+    writer: 'claude-sonnet-5-6',
+    createdAt: fixedNow.toISOString(),
+    updatedAt: fixedNow.toISOString(),
+  };
+  const store: CardStore = { cards: [existing], checkedAt: '' };
+  const state: NewsState = {
+    units: {
+      [unit.key]: {
+        updatedAt: doc.updatedAt,
+        state: 'done',
+        cardId,
+        attempts: 0,
+        textHash: 'previous-hash',
+      },
+    },
+    docs: {},
+  };
+  const findSame = jest.fn(async () => ({ result: 'new' as const }));
+  const writeCard = jest.fn(async () => makeWriteResult('Updated point from the old page.'));
+  const result = await processDocuments({
+    since: '2025-12-23',
+    store,
+    state,
+    save: jest.fn(),
+    deps: makeDeps({
+      listDocuments: async () => [doc],
+      fetchUnits: async () => [unit],
+      findSame,
+      writeCard,
+      writerReady: () => true,
+    }),
+    budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+  });
+  expect(result.skipped).toBeNull();
+  expect(findSame).not.toHaveBeenCalled();
+  expect(writeCard).toHaveBeenCalledTimes(1);
+  expect(store.cards[0].whatChanges[0].text).toBe('Updated point from the old page.');
+});

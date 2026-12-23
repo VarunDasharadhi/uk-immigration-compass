@@ -231,11 +231,11 @@ function distinctEntriesByName(entries: RegisterEntry[]): RegisterEntry[] {
   return result;
 }
 
-function distinctEntriesByTown(entries: RegisterEntry[]): RegisterEntry[] {
+function distinctEntriesByNameAndTown(entries: RegisterEntry[]): RegisterEntry[] {
   const seen = new Set<string>();
   const result: RegisterEntry[] = [];
   for (const e of entries) {
-    const key = (e.town || '').trim().toLowerCase();
+    const key = `${e.name.toLowerCase().trim()}|${(e.town || '').trim().toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
     result.push(e);
@@ -243,29 +243,54 @@ function distinctEntriesByTown(entries: RegisterEntry[]): RegisterEntry[] {
   return result;
 }
 
+function townKey(town: string | undefined): string {
+  return typeof town === 'string' ? town.trim().toLowerCase() : '';
+}
+
+function narrowToTown(entries: RegisterEntry[], town: string | undefined): RegisterEntry[] {
+  const key = townKey(town);
+  if (!key || entries.length === 0) return entries;
+  const matches = entries.filter(e => (e.town || '').trim().toLowerCase() === key);
+  return matches.length > 0 ? matches : entries;
+}
+
 const EXACT_AMBIGUOUS_NOTE =
   'We are not sure which company is meant. Choose the company you intended from the matches below.';
 
-function searchRegisterExact(name: string): ExactSponsorMatch | null {
+function searchRegisterExact(name: string, town?: string): ExactSponsorMatch | null {
   if (workerRegister.length === 0) return null;
   const qRaw = name.toLowerCase().trim();
+  const q = legalName(name);
   const rawMatches = workerRegister.filter(e => e.name.toLowerCase().trim() === qRaw);
   if (rawMatches.length > 0) {
-    const towns = new Set(rawMatches.map(e => (e.town || '').trim().toLowerCase()));
-    if (rawMatches.every(e => !legalName(e.name).form) && towns.size > 1) {
+    let entries = rawMatches;
+    if (q.base && !q.form) {
+      const sameBase = workerRegister.filter(e => legalName(e.name).base === q.base);
+      if (sameBase.some(e => legalName(e.name).form)) {
+        entries = sameBase;
+      }
+    }
+    entries = narrowToTown(entries, town);
+    const towns = new Set(entries.map(e => townKey(e.town)));
+    const allNoForm = entries.every(e => !legalName(e.name).form);
+    const hasForm = entries.some(e => legalName(e.name).form);
+    const mixedBareAndForm = !q.form && !allNoForm && hasForm && entries.some(e => !legalName(e.name).form);
+    if ((allNoForm && towns.size > 1) || mixedBareAndForm) {
       return {
         kind: 'ambiguous',
-        entries: distinctEntriesByTown(rawMatches),
+        entries: distinctEntriesByNameAndTown(entries),
         note: EXACT_AMBIGUOUS_NOTE,
       };
     }
-    return { kind: 'licensed', entries: rawMatches };
+    return { kind: 'licensed', entries };
   }
 
-  const q = legalName(name);
   if (!q.base) return null;
 
-  const matches = workerRegister.filter(e => matchesLegalQuery(q, legalName(e.name)));
+  const matches = narrowToTown(
+    workerRegister.filter(e => matchesLegalQuery(q, legalName(e.name))),
+    town
+  );
   if (matches.length > 0) {
     const forms = new Set<string>();
     for (const e of matches) {
@@ -275,7 +300,7 @@ function searchRegisterExact(name: string): ExactSponsorMatch | null {
     // A bare name next to a Ltd/LLP/plc one may be a different body, even in one town.
     let ambiguous = forms.size > 1 || (forms.size === 1 && matches.some(e => !legalName(e.name).form));
     const rawNames = new Set(matches.map(e => e.name.toLowerCase().trim()));
-    const towns = new Set(matches.map(e => (e.town || '').trim().toLowerCase()));
+    const towns = new Set(matches.map(e => townKey(e.town)));
     const allNoForm = matches.every(e => !legalName(e.name).form);
     if (!ambiguous && allNoForm && towns.size > 1) ambiguous = true;
     if (!ambiguous && rawNames.size > 1 && towns.size > 1) ambiguous = true;
@@ -283,16 +308,17 @@ function searchRegisterExact(name: string): ExactSponsorMatch | null {
     if (ambiguous) {
       return {
         kind: 'ambiguous',
-        entries: allNoForm && towns.size > 1
-          ? distinctEntriesByTown(matches)
-          : distinctEntriesByName(matches),
+        entries: distinctEntriesByNameAndTown(matches),
         note: EXACT_AMBIGUOUS_NOTE,
       };
     }
     return { kind: 'licensed', entries: matches };
   }
 
-  const tradeMatches = workerRegister.filter(e => matchesTradeQuery(q, legalName(e.name)));
+  const tradeMatches = narrowToTown(
+    workerRegister.filter(e => matchesTradeQuery(q, legalName(e.name))),
+    town
+  );
   if (tradeMatches.length > 0) {
     return { kind: 'trade', entries: distinctEntriesByName(tradeMatches) };
   }
@@ -1442,14 +1468,15 @@ function simplifyConversationalQuery(input: string): string | null {
   return s;
 }
 
-export async function checkSponsor(companyName: string): Promise<SponsorCheckResult> {
+export async function checkSponsor(companyName: string, town?: string): Promise<SponsorCheckResult> {
   await ensureSponsorDataLoaded();
   if (workerRegister.length === 0) {
     throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
   }
-  const result = await checkSponsorOnce(companyName);
+  const place = typeof town === 'string' ? town.trim() : '';
+  const result = await checkSponsorOnce(companyName, place);
   // A "not sure which company" answer stands: stripping "the" must not turn it into a yes.
-  if (result.status !== 'Not Found' || searchRegisterExact(companyName)) return result;
+  if (result.status !== 'Not Found' || searchRegisterExact(companyName, place)) return result;
 
   // Raw query found nothing — a naive/conversational phrasing ("is tesco a
   // real company") often confuses the fuzzy matcher, since filler words like
@@ -1459,7 +1486,7 @@ export async function checkSponsor(companyName: string): Promise<SponsorCheckRes
   const simplified = simplifyConversationalQuery(companyName);
   if (!simplified) return result;
 
-  const retry = await checkSponsorOnce(simplified);
+  const retry = await checkSponsorOnce(simplified, place);
   const retryFoundSomething = retry.status !== 'Not Found' || (retry.candidates && retry.candidates.length > 0);
   return retryFoundSomething ? retry : result;
 }
@@ -1499,20 +1526,21 @@ function mergeCandidateLists(primary: SponsorCandidate[], secondary: SponsorCand
   return result;
 }
 
-async function checkSponsorOnce(companyName: string): Promise<SponsorCheckResult> {
-  const cacheKey = `sponsor:${SPONSOR_CACHE_VERSION}:${companyName.toLowerCase().trim()}`;
+async function checkSponsorOnce(companyName: string, town: string = ''): Promise<SponsorCheckResult> {
+  const place = town.trim().toLowerCase();
+  const cacheKey = `sponsor:${SPONSOR_CACHE_VERSION}:${companyName.toLowerCase().trim()}:${place}`;
   const cached = await cache.get(cacheKey);
   if (cached && cache.ageMs(cacheKey) < SPONSOR_CACHE_TTL_MS) return cached;
 
   // 1. Exact register match: raw name first, then legalName base/form.
-  const exact = searchRegisterExact(companyName);
+  const exact = searchRegisterExact(companyName, place);
   if (exact?.kind === 'licensed') {
     const result = await buildLicensedResult(exact.entries);
     await cache.set(cacheKey, result);
     return result;
   }
   if (exact?.kind === 'ambiguous') {
-    const candidates = exact.entries.slice(0, 8).map(e => toCandidate(e, 'Licensed'));
+    const candidates = exact.entries.map(e => toCandidate(e, 'Licensed'));
     const result = notFoundResult(
       companyName,
       exact.note || 'We are not sure which company is meant. Choose the company you intended from the matches below.',
