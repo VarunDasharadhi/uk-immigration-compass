@@ -39,9 +39,12 @@ export const UpdateCard: React.FC<UpdateCardProps> = ({ item, onClick }) => {
       <h3 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mb-3 leading-tight group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors break-words">
         {item.title}
       </h3>
-      <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-[15px] mb-6 border-l-2 border-slate-100 dark:border-slate-700 pl-4 flex-grow">
-        {item.summary}
-      </p>
+      {/* The wrapper takes the spare height, so a stretched card never shows text past the cut. */}
+      <div className="mb-6 flex-grow">
+        <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-[15px] border-l-2 border-slate-100 dark:border-slate-700 pl-4 line-clamp-5">
+          {item.summary}
+        </p>
+      </div>
 
       {/* Actionable Footer Grid */}
       <div className="grid sm:grid-cols-2 gap-4 mt-auto">
@@ -50,14 +53,14 @@ export const UpdateCard: React.FC<UpdateCardProps> = ({ item, onClick }) => {
             <div className="w-1.5 h-1.5 rounded-full bg-amber-500"></div>
             <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Impact</h4>
           </div>
-          <p className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug">{item.impact}</p>
+          <p className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug line-clamp-4">{item.impact}</p>
         </div>
         <div className="bg-blue-50/30 rounded-xl p-4 border border-blue-100/50 hover:bg-blue-50/50 transition-colors dark:bg-blue-950/20 dark:border-blue-900/30 dark:hover:bg-blue-950/30">
           <div className="flex items-center gap-2 mb-2">
             <CalendarDays className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             <h4 className="text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wide">Timeline</h4>
           </div>
-          <p className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug">{item.nextSteps}</p>
+          <p className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug line-clamp-4">{item.nextSteps}</p>
         </div>
       </div>
 
