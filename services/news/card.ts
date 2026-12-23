@@ -508,6 +508,19 @@ function buildTimeline(sources: CardSource[], dates: CardDate[]): string {
   return unique.map(entry => `${entry.dateLabel}: ${entry.event}`).join('; ');
 }
 
+function oldRulesSentence(kind: 'application' | 'certificate', date: string): string {
+  if (kind === 'certificate') {
+    return `Applications with a certificate of sponsorship issued before ${formatLongDate(date)} are decided under the old rules.`;
+  }
+  return `Applications made before ${formatLongDate(date)} are decided under the old rules.`;
+}
+
+function addAfterFirstSentence(base: string, sentence: string): string {
+  const end = base.indexOf('. ');
+  if (end >= 0) return `${base.slice(0, end + 1)} ${sentence}${base.slice(end + 1)}`;
+  return `${base} ${sentence}`;
+}
+
 function buildNextSteps(
   sources: CardSource[],
   dates: CardDate[],
@@ -519,6 +532,12 @@ function buildNextSteps(
   const planStart = startSource !== undefined && PLAN_SOURCE_KINDS.includes(startSource.kind);
   const earliestStart = earliestDate(starts.map(date => date.date));
   let base: string;
+  let oldRuleKind: 'application' | 'certificate' | undefined;
+  let oldRuleDate: string | undefined;
+  if (earliestStart && startSource?.oldRules?.[earliestStart]) {
+    oldRuleKind = startSource.oldRules[earliestStart];
+    oldRuleDate = earliestStart;
+  }
   if (earliestStart && planStart) {
     base = `Planned to apply from ${formatLongDate(earliestStart)}. The law is not in place on the official page yet.`;
   } else if (earliestStart) {
@@ -552,6 +571,10 @@ function buildNextSteps(
       );
       const first = sorted[0];
       const last = sorted[sorted.length - 1];
+      if (sorted.length === 1 && ruleSource?.oldRules?.[first]) {
+        oldRuleKind = ruleSource.oldRules[first];
+        oldRuleDate = first;
+      }
       if (dateArrived(last, today)) {
         base =
           sorted.length === 1
@@ -563,6 +586,10 @@ function buildNextSteps(
     } else {
       base = 'See the official page for dates.';
     }
+  }
+
+  if (oldRuleKind && oldRuleDate) {
+    base = addAfterFirstSentence(base, oldRulesSentence(oldRuleKind, oldRuleDate));
   }
 
   const endsAhead = dates
@@ -642,6 +669,7 @@ export function toNewsItem(card: StoredCard, today: string): NewsItem {
     createdAt: card.createdAt,
     updatedAt: card.updatedAt,
     aiWritten: card.writer !== null,
+    pointCount: whatChanges.length,
     officialSources,
   };
 }

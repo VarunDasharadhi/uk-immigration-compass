@@ -112,3 +112,59 @@ test('test_10_cron_step_news_runs_only_news_all_steps_run_without_it_and_wrong_s
   );
   expect(setMock).not.toHaveBeenCalled();
 });
+
+test('test_f5_refresh_passes_its_handler_start_time_to_run_news', async () => {
+  process.env.CRON_SECRET = 'test-secret';
+  resetMocks();
+  const before = Date.now();
+  const res = mockRes();
+  await handler(
+    { headers: { authorization: 'Bearer test-secret' }, query: { step: 'news' } } as any,
+    res as any
+  );
+  expect(runNewsMock).toHaveBeenCalledTimes(1);
+  const options = runNewsMock.mock.calls[0][0];
+  expect(options.startedAt).toBeInstanceOf(Date);
+  expect(options.startedAt.getTime()).toBeGreaterThanOrEqual(before);
+  expect(options.startedAt.getTime()).toBeLessThanOrEqual(Date.now());
+});
+
+test('test_f7_cron_counts_only_null_time_budget_and_max_units_as_news_success', async () => {
+  process.env.CRON_SECRET = 'test-secret';
+  for (const skipped of ['cap', 'locked', 'storage-error', 'no-key']) {
+    resetMocks();
+    runNewsMock.mockResolvedValue({
+      added: 0,
+      merged: 0,
+      written: 0,
+      held: 0,
+      skipped,
+    });
+    const res = mockRes();
+    await handler(
+      { headers: { authorization: 'Bearer test-secret' }, query: { step: 'news' } } as any,
+      res as any
+    );
+    expect(res.status).not.toHaveBeenCalledWith(500);
+    expect(setMock).not.toHaveBeenCalled();
+  }
+  for (const skipped of [null, 'time-budget', 'max-units']) {
+    resetMocks();
+    runNewsMock.mockResolvedValue({
+      added: 0,
+      merged: 0,
+      written: 0,
+      held: 0,
+      skipped,
+    });
+    const res = mockRes();
+    await handler(
+      { headers: { authorization: 'Bearer test-secret' }, query: { step: 'news' } } as any,
+      res as any
+    );
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(setMock.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ news: expect.any(String) })
+    );
+  }
+});

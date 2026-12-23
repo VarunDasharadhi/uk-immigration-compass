@@ -10,7 +10,7 @@ jest.mock('@anthropic-ai/sdk', () => {
   return { __esModule: true, default: ctor };
 });
 
-import { askModel, hasKey, ModelError, providerOf } from './models.js';
+import { askModel, hasKey, ModelError, providerOf, setCloudflareNeuronBudget } from './models.js';
 import type { ModelId } from './models.js';
 
 const originalEnv = { ...process.env };
@@ -174,4 +174,57 @@ test('error_mapping_includes_rate_limit_fatal_temporary_and_cap_kind', async () 
 
   const cap = new ModelError('cap', 'cap: over monthly limit');
   expect(cap.kind).toBe('cap');
+});
+
+
+test('test_f5_ask_request_timeout_ms_is_used_by_all_providers', async () => {
+  process.env.ANTHROPIC_API_KEY = ANTHROPIC_KEY;
+  mockAnthropic.mockImplementation((config: any) => ({
+    config,
+    messages: { create: mockCreate },
+  }));
+  mockCreate.mockResolvedValueOnce({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: '{"ok":true}' }],
+  });
+  await expect(
+    askModel('claude-haiku-5-5', {
+      system: 's',
+      user: 'u',
+      schema,
+      effort: 'low',
+      timeoutMs: 1234,
+    })
+  ).resolves.toEqual({ ok: true });
+  expect(mockAnthropic).toHaveBeenCalledWith(expect.objectContaining({ timeout: 1234 }));
+
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_WORKERS_AI_TOKEN = 'test-token';
+  setCloudflareNeuronBudget({
+    reserve: async () => true,
+    settle: async () => undefined,
+  });
+  global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+  await expect(
+    askModel('@cf/qwen/qwen3.8-27b', {
+      system: 's',
+      user: 'u',
+      schema,
+      effort: 'low',
+      timeoutMs: 20,
+    })
+  ).rejects.toMatchObject({ kind: 'temporary', message: 'temporary: timeout' });
+  setCloudflareNeuronBudget(null);
+
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+  await expect(
+    askModel('z-ai/glm-5.3:free', {
+      system: 's',
+      user: 'u',
+      schema,
+      effort: 'low',
+      timeoutMs: 20,
+    })
+  ).rejects.toMatchObject({ kind: 'temporary', message: 'temporary: timeout' });
 });

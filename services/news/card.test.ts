@@ -521,3 +521,43 @@ test('test_7_plan_starts_and_partial_starts_are_consequences_kept_apart_from_rul
   expect(rulesItem.date).toBe('Effective 26 March 2027');
   expect(rulesItem.nextSteps).toBe('Starts on 26 March 2027.');
 });
+
+test('test_f10_next_steps_adds_the_old_rules_sentence_after_the_start_date', () => {
+  const source = makeSource({
+    unitKey: 'rules-old',
+    kind: 'rules',
+    published: '2026-12-10',
+    oldRules: { '2027-01-01': 'certificate', '2027-01-27': 'application' },
+  });
+  const cardFor = (date: string): StoredCard =>
+    makeCard({
+      sources: [source],
+      dates: [
+        {
+          date,
+          event: 'Change starts',
+          kind: 'starts',
+          quote: `The change starts on ${date}.`,
+          unitKey: 'rules-old',
+        },
+      ],
+    });
+
+  expect(toNewsItem(cardFor('2027-01-01'), '2026-12-23').nextSteps).toBe(
+    'Starts on 1 January 2027. Applications with a certificate of sponsorship issued before 1 January 2027 are decided under the old rules.'
+  );
+  expect(toNewsItem(cardFor('2027-01-27'), '2026-12-23').nextSteps).toBe(
+    'Starts on 27 January 2027. Applications made before 27 January 2027 are decided under the old rules.'
+  );
+});
+
+test('test_f11_to_news_item_sets_point_count_from_what_changes', () => {
+  const card = makeCard({
+    whatChanges: [
+      makePoint('First point.', 'First point quote.'),
+      makePoint('Second point.', 'Second point quote.'),
+      makePoint('Third point.', 'Third point quote.'),
+    ],
+  });
+  expect(toNewsItem(card, '2026-12-23').pointCount).toBe(3);
+});

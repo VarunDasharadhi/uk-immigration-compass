@@ -21,6 +21,7 @@ function isAuthorized(header: string | undefined, secret: string | undefined): b
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const startedAt = new Date();
   if (!isAuthorized(req.headers['authorization'], process.env.CRON_SECRET)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
@@ -69,9 +70,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const newsSuccesses: Record<string, string> = {};
   try {
-    const value = await runNews();
+    const value = await runNews({ startedAt });
     const skipped = value && typeof value === 'object' ? value.skipped : undefined;
-    if (skipped === null || skipped === 'time-budget' || skipped === 'max-units' || skipped === 'cap') {
+    if (skipped === null || skipped === 'time-budget' || skipped === 'max-units') {
       newsSuccesses.news = new Date().toISOString();
     }
   } catch (err) {

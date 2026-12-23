@@ -1,4 +1,4 @@
-import modelsConfig from '../../data/news-models.json';
+import modelsConfig from '../../data/news-models.json' with { type: 'json' };
 import { CLAUDE_MODELS, FREE_MODELS, hasKey } from './models.js';
 import type { ModelId } from './models.js';
 

@@ -64,9 +64,19 @@ export const UpdateCard: React.FC<UpdateCardProps> = ({ item, onClick }) => {
         </div>
       </div>
 
-      <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-700 flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm opacity-0 group-hover:opacity-100 transition-opacity translate-y-2 group-hover:translate-y-0 duration-300">
-        View full timeline & analysis <ArrowRight className="w-4 h-4" />
-      </div>
+      <button
+        type="button"
+        onClick={event => {
+          event.stopPropagation();
+          onClick();
+        }}
+        className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-700 flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm text-left w-full"
+      >
+        {item.pointCount !== undefined && item.pointCount > 2
+          ? `Read all ${item.pointCount} points`
+          : 'View full details'}{' '}
+        <ArrowRight className="w-4 h-4" />
+      </button>
     </article>
   );
 };

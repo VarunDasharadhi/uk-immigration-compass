@@ -29,6 +29,7 @@ export interface ChangeUnit {
   text: string; // plain text given to the model
   startText: string; // official passage(s) on when the changes start, '' when there are none
   ruleDates: string[]; // rules documents only: every start date in the implementation section, YYYY-MM-DD, sorted
+  oldRules?: Record<string, 'application' | 'certificate'>; // start date to who is decided under the old rules
   minor?: boolean; // the grouped "other minor changes" of one rules document
 }
 
@@ -52,6 +53,7 @@ export interface CardSource {
   kind: DocKind;
   published: string;
   ruleDates: string[];
+  oldRules?: Record<string, 'application' | 'certificate'>;
 }
 
 // One card per real change. Status is never stored: it is worked out on every read.
@@ -84,6 +86,7 @@ export interface UnitState {
   cardId: string | null;
   attempts: number;
   textHash: string; // to notice when GOV.UK changes the words
+  lastTried?: string; // UTC YYYY-MM-DD, last retry of a held unit
 }
 
 // The official wording can be read again from GOV.UK, so only the results are kept.

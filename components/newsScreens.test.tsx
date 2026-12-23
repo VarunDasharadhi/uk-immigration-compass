@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { NewsDashboard } from './NewsDashboard';
 import { UpdatesArchivePage } from './UpdatesArchivePage';
 import { UpdateDetailModal } from './news/UpdateDetailModal';
+import { UpdateCard } from './news/UpdateCard';
 import { SimplifierTool } from './SimplifierTool';
 import { apiClient } from '../services/apiClient';
 import { cacheDelete, cacheKeys } from '../utils/cache';
@@ -274,4 +275,24 @@ test('jargon buster has no textarea and links to a regulated adviser on GOV.UK',
   expect(container.textContent || '').toContain('Help with a letter');
   const link = screen.getByRole('link', { name: 'find a regulated immigration adviser' });
   expect(link).toHaveAttribute('href', 'https://www.gov.uk/find-an-immigration-adviser');
+});
+
+
+test('test_f11_update_card_full_text_button_is_always_visible_and_opens_once', () => {
+  const onClick = jest.fn();
+  const { rerender } = render(
+    <UpdateCard item={makeItem({ pointCount: 4 })} onClick={onClick} />
+  );
+  const button = screen.getByRole('button', { name: 'Read all 4 points' });
+  expect(button).toHaveAttribute('type', 'button');
+  expect(button.className).toContain('text-blue-600');
+  expect(button.className).not.toContain('opacity-0');
+  fireEvent.click(button);
+  expect(onClick).toHaveBeenCalledTimes(1);
+
+  rerender(<UpdateCard item={makeItem({ pointCount: 2 })} onClick={onClick} />);
+  const details = screen.getByRole('button', { name: 'View full details' });
+  expect(details).toHaveAttribute('type', 'button');
+  fireEvent.click(details);
+  expect(onClick).toHaveBeenCalledTimes(2);
 });

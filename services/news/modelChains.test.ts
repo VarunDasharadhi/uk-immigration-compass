@@ -1,4 +1,7 @@
 /** @jest-environment node */
+import fs from 'fs';
+import path from 'path';
+import ts from 'typescript';
 jest.mock('../../data/news-models.json', () => ({
   __esModule: true,
   default: { freeWriters: [] as string[], freeCheckers: [] as string[], claudeWriter: true },
@@ -408,4 +411,41 @@ test('test_10_cap_on_the_last_checker_stops_instead_of_failing_the_card', async 
     return validDraft();
   });
   await expect(writeCard([simpleUnit()], ask as unknown as Ask)).rejects.toMatchObject({ kind: 'cap' });
+});
+
+
+test('test_f1_json_imports_have_with_type_json', () => {
+  const roots = ['services', 'api', 'utils'];
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+        files.push(full);
+      }
+    }
+  };
+  for (const root of roots) walk(path.resolve(process.cwd(), root));
+  const missing: string[] = [];
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text.endsWith('.json')
+      ) {
+        const statement = text.slice(node.getStart(source), node.getEnd());
+        if (!/with\s*\{\s*type\s*:\s*['"]json['"]\s*\}/.test(statement)) {
+          missing.push(file);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  expect(missing).toEqual([]);
 });

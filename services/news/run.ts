@@ -17,6 +17,7 @@ import type {
   NewsState,
   OfficialDoc,
   StoredCard,
+  UnitState,
 } from './types.js';
 import { writeCard as defaultWriteCard, writerReady as defaultWriterReady } from './write.js';
 
@@ -29,6 +30,20 @@ export const DAILY_NEURON_CAP = 6000;
 const COUNTER_TTL_SECONDS = 40 * 24 * 60 * 60;
 const NEURON_TTL_SECONDS = 3 * 24 * 60 * 60;
 const MAX_WRITE_ATTEMPTS = 3;
+const MAX_HELD_ATTEMPTS = 5;
+const RUN_LOCK_KEY = 'news:run-lock';
+const RUN_LOCK_SECONDS = 300;
+const MODEL_CALL_DEADLINE_MS = 285_000;
+const MODEL_CALL_MAX_TIMEOUT_MS = 60_000;
+const MODEL_CALL_MIN_LEFT_MS = 15_000;
+
+class TimeBudgetError extends Error {
+  readonly kind = 'time-budget';
+  constructor() {
+    super('time-budget');
+    this.name = 'TimeBudgetError';
+  }
+}
 
 interface NeuronCounter {
   incrby(key: string, amount: number): Promise<unknown>;
@@ -165,11 +180,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function modelErrorKind(err: unknown): ModelError['kind'] | null {
+type FailureKind = ModelError['kind'] | 'time-budget';
+
+function modelErrorKind(err: unknown): FailureKind | null {
   if (err instanceof ModelError) return err.kind;
   if (isRecord(err) && typeof err.kind === 'string') {
     const kind = err.kind;
-    if (kind === 'rate-limit' || kind === 'fatal' || kind === 'temporary' || kind === 'cap') {
+    if (
+      kind === 'rate-limit' ||
+      kind === 'fatal' ||
+      kind === 'temporary' ||
+      kind === 'cap' ||
+      kind === 'time-budget'
+    ) {
       return kind;
     }
   }
@@ -198,8 +221,14 @@ function sortSources(sources: CardSource[]): CardSource[] {
     .map(entry => entry.source);
 }
 
+function oldRulesOf(source: CardSource | ChangeUnit): Record<string, 'application' | 'certificate'> | undefined {
+  if (!source.oldRules) return undefined;
+  const keys = Object.keys(source.oldRules);
+  return keys.length > 0 ? { ...source.oldRules } : undefined;
+}
+
 function sourceFromUnit(unit: ChangeUnit): CardSource {
-  return {
+  const source: CardSource = {
     unitKey: unit.key,
     url: unit.url,
     title: unit.docTitle,
@@ -207,10 +236,13 @@ function sourceFromUnit(unit: ChangeUnit): CardSource {
     published: unit.published,
     ruleDates: Array.isArray(unit.ruleDates) ? unit.ruleDates : [],
   };
+  const oldRules = oldRulesOf(unit);
+  if (oldRules) source.oldRules = oldRules;
+  return source;
 }
 
 function updateSource(source: CardSource, unit: ChangeUnit): CardSource {
-  return {
+  const updated: CardSource = {
     ...source,
     url: unit.url,
     title: unit.docTitle,
@@ -218,6 +250,13 @@ function updateSource(source: CardSource, unit: ChangeUnit): CardSource {
     published: unit.published,
     ruleDates: Array.isArray(unit.ruleDates) ? unit.ruleDates : source.ruleDates,
   };
+  const oldRules = oldRulesOf(unit) ?? oldRulesOf(source);
+  if (oldRules) {
+    updated.oldRules = oldRules;
+  } else {
+    delete updated.oldRules;
+  }
+  return updated;
 }
 
 function docUrlFromUnitKey(unitKey: string): string {
@@ -478,7 +517,8 @@ function heldUnitState(
   state: NewsState,
   trigger: TriggerUnit,
   doc: OfficialDoc | null,
-  existingCardId: string | null
+  existingCardId: string | null,
+  today: string
 ): number {
   const previous = state.units[trigger.key]?.attempts ?? 0;
   const attempts = previous + 1;
@@ -488,7 +528,11 @@ function heldUnitState(
     cardId: existingCardId,
     attempts,
     textHash: trigger.textHash,
+    lastTried: today,
   };
+  if (attempts === MAX_HELD_ATTEMPTS) {
+    console.log(`[NewsRun] Held unit given up: ${trigger.key}`);
+  }
   return attempts;
 }
 
@@ -611,6 +655,9 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
       try {
         allowed = await budget.beforeWriting();
       } catch (err) {
+        if (modelErrorKind(err) === 'time-budget') {
+          return { kind: 'stop', skipped: 'time-budget' };
+        }
         console.error('[NewsRun] beforeWriting failed:', err);
         allowed = false;
       }
@@ -625,6 +672,9 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
       outcome = await deps.writeCard(units);
     } catch (err) {
       const kind = modelErrorKind(err);
+      if (kind === 'time-budget') {
+        return { kind: 'stop', skipped: 'time-budget' };
+      }
       if (kind === 'rate-limit') {
         lastRetryAfterMs = retryAfterOf(err);
         failCleanly(state.units[trigger.key]?.attempts ?? 0);
@@ -723,7 +773,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
         break;
       }
 
-      const existing = state.units[unit.key];
+      let existing = state.units[unit.key];
       const textHash = unitTextHash(unit);
       if (
         existing &&
@@ -741,13 +791,50 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
         updatedAt: unit.updatedAt || doc.updatedAt,
         textHash,
       };
+      const todayUtc = deps.now().toISOString().slice(0, 10);
+      if (existing && existing.state === 'held') {
+        const changed =
+          existing.textHash !== textHash || existing.updatedAt !== trigger.updatedAt;
+        if (changed) {
+          const reset: UnitState = { ...existing, attempts: 0 };
+          delete reset.lastTried;
+          state.units[unit.key] = reset;
+          existing = reset;
+        } else {
+          if ((existing.attempts ?? 0) >= MAX_HELD_ATTEMPTS) continue;
+          if (existing.lastTried === todayUtc) continue;
+        }
+      }
+      const textChanged = Boolean(existing && existing.textHash !== textHash);
 
-      const knownCard =
+      let knownCard =
         existing && existing.textHash !== textHash && existing.cardId
           ? store.cards.find(card => card.id === existing.cardId)
           : undefined;
+      if (!knownCard) {
+        const id = cardIdFor(unit.key);
+        knownCard = store.cards.find(
+          card =>
+            card.id === id ||
+            (Array.isArray(card.sources) &&
+              card.sources.some(source => source.unitKey === unit.key))
+        );
+      }
 
       if (knownCard) {
+        if (
+          !textChanged &&
+          (knownCard.writer !== null ||
+            knownCard.officialOnly ||
+            knownCard.whatChanges.length > 0)
+        ) {
+          mergeSource(knownCard, unit);
+          markUnitsDone(state, knownCard, [unit], trigger);
+          unitsWorked += 1;
+          if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+          saved = true;
+          continue;
+        }
         mergeSource(knownCard, unit);
         const unitsForCard = await fetchCardUnits(knownCard, unit);
         if (unitsForCard && unitsForCard.length > 0) {
@@ -796,8 +883,15 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
           sameResult = await deps.findSame(unit, store.cards);
         } catch (err) {
           const kind = modelErrorKind(err);
+          if (kind === 'time-budget') {
+            if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+            saved = true;
+            counts.skipped = 'time-budget';
+            stopDoc = true;
+            break;
+          }
           if (kind === 'temporary') {
-            heldUnitState(state, trigger, doc, existing?.cardId ?? null);
+            heldUnitState(state, trigger, doc, existing?.cardId ?? null, todayUtc);
             counts.held += 1;
             unitsWorked += 1;
             if (!(await persist())) return { ...counts, skipped: 'storage-error' };
@@ -828,7 +922,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
         }
 
         if (sameResult.result === 'unsure') {
-          heldUnitState(state, trigger, doc, existing?.cardId ?? null);
+          heldUnitState(state, trigger, doc, existing?.cardId ?? null, todayUtc);
           counts.held += 1;
           unitsWorked += 1;
           if (!(await persist())) return { ...counts, skipped: 'storage-error' };
@@ -948,7 +1042,22 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
   return finish(counts.skipped);
 }
 
-export async function runNews(): Promise<RunCounts> {
+export interface RunNewsOptions {
+  startedAt?: Date | number | string;
+}
+
+function startedAtMsOf(value: Date | number | string | undefined): number {
+  if (value === undefined) return Date.now();
+  const ms =
+    value instanceof Date
+      ? value.getTime()
+      : typeof value === 'number'
+        ? value
+        : Date.parse(value);
+  return Number.isFinite(ms) ? ms : Date.now();
+}
+
+export async function runNews(options: RunNewsOptions = {}): Promise<RunCounts> {
   resetBackupReadCount();
   const empty = (skipped: string | null): RunCounts => ({
     added: 0,
@@ -964,105 +1073,135 @@ export async function runNews(): Promise<RunCounts> {
   if (!redis) return empty('no-redis');
   if (writerChain().length === 0 && checkerChain().length === 0) return empty('no-key');
 
-  let loaded;
+  const startedAtMs = startedAtMsOf(options.startedAt);
+  let tookLock = false;
   try {
-    loaded = await loadStore();
-  } catch (err) {
-    console.error('[NewsRun] Store load failed:', err);
-    return empty('storage-error');
-  }
-
-  const now = new Date();
-  const since = sinceDate(now);
-  const month = now.toISOString().slice(0, 7);
-  const writeKey = `news:write-calls:${month}`;
-  const checkKey = `news:check-calls:${month}`;
-  const neuronKey = `news:cf-neurons:${now.toISOString().slice(0, 10)}`;
-  const neuronBudget = createRedisNeuronBudget(redis, neuronKey, DAILY_NEURON_CAP);
-
-  async function bump(key: string): Promise<number> {
-    const count = Number(await redis!.incrby(key, 1));
-    if (count === 1) {
-      await redis!.expire(key, COUNTER_TTL_SECONDS);
-    }
-    return count;
-  }
-
-  const freeWriterOn = writerChain().some(model => model !== 'claude-sonnet-5-6');
-
-  const beforeWriting = async (): Promise<boolean> => {
-    if (freeWriterOn) return true;
+    let acquired: unknown;
     try {
-      const count = await bump(writeKey);
-      return count <= MONTHLY_WRITE_CAP;
+      acquired = await redis.set(RUN_LOCK_KEY, '1', { nx: true, ex: RUN_LOCK_SECONDS });
     } catch (err) {
-      console.error('[NewsRun] Write counter failed:', err);
-      return false;
+      console.error('[NewsRun] Lock failed:', err);
+      return empty('storage-error');
     }
-  };
+    if (!acquired) return empty('locked');
+    tookLock = true;
 
-  const countedAsk = async (model: ModelId, request: AskRequest): Promise<unknown | null> => {
-    if (model === 'claude-sonnet-5-6' && freeWriterOn) {
-      let count: number;
+    let loaded;
+    try {
+      loaded = await loadStore();
+    } catch (err) {
+      console.error('[NewsRun] Store load failed:', err);
+      return empty('storage-error');
+    }
+
+    const now = new Date();
+    const since = sinceDate(now);
+    const month = now.toISOString().slice(0, 7);
+    const writeKey = `news:write-calls:${month}`;
+    const checkKey = `news:check-calls:${month}`;
+    const neuronKey = `news:cf-neurons:${now.toISOString().slice(0, 10)}`;
+    const neuronBudget = createRedisNeuronBudget(redis, neuronKey, DAILY_NEURON_CAP);
+
+    async function bump(key: string): Promise<number> {
+      const count = Number(await redis!.incrby(key, 1));
+      if (count === 1) {
+        await redis!.expire(key, COUNTER_TTL_SECONDS);
+      }
+      return count;
+    }
+
+    const freeWriterOn = writerChain().some(model => model !== 'claude-sonnet-5-6');
+
+    const beforeWriting = async (): Promise<boolean> => {
+      if (startedAtMs + MODEL_CALL_DEADLINE_MS - Date.now() < MODEL_CALL_MIN_LEFT_MS) {
+        throw new TimeBudgetError();
+      }
+      if (freeWriterOn) return true;
       try {
-        count = await bump(writeKey);
+        const count = await bump(writeKey);
+        return count <= MONTHLY_WRITE_CAP;
       } catch (err) {
         console.error('[NewsRun] Write counter failed:', err);
-        throw new ModelError('cap', 'cap: write counter failed');
+        return false;
       }
-      if (count > MONTHLY_WRITE_CAP) {
-        throw new ModelError('cap', 'cap: monthly write cap');
+    };
+
+    const countedAsk = async (model: ModelId, request: AskRequest): Promise<unknown | null> => {
+      const leftMs = startedAtMs + MODEL_CALL_DEADLINE_MS - Date.now();
+      if (leftMs < MODEL_CALL_MIN_LEFT_MS) {
+        throw new TimeBudgetError();
       }
-    }
-    if (model === 'claude-haiku-5-5') {
-      let count: number;
+      const timeoutMs = Math.min(MODEL_CALL_MAX_TIMEOUT_MS, leftMs);
+      if (model === 'claude-sonnet-5-6' && freeWriterOn) {
+        let count: number;
+        try {
+          count = await bump(writeKey);
+        } catch (err) {
+          console.error('[NewsRun] Write counter failed:', err);
+          throw new ModelError('cap', 'cap: write counter failed');
+        }
+        if (count > MONTHLY_WRITE_CAP) {
+          throw new ModelError('cap', 'cap: monthly write cap');
+        }
+      }
+      if (model === 'claude-haiku-5-5') {
+        let count: number;
+        try {
+          count = await bump(checkKey);
+        } catch (err) {
+          console.error('[NewsRun] Check counter failed:', err);
+          throw new ModelError('cap', 'cap: check counter failed');
+        }
+        if (count > MONTHLY_CHECK_CAP) {
+          throw new ModelError('cap', 'cap: monthly check cap');
+        }
+      }
       try {
-        count = await bump(checkKey);
+        return await askModel(model, { ...request, timeoutMs }, neuronBudget);
       } catch (err) {
-        console.error('[NewsRun] Check counter failed:', err);
-        throw new ModelError('cap', 'cap: check counter failed');
+        if (
+          err instanceof ModelError &&
+          (err.kind === 'rate-limit' || err.kind === 'cap') &&
+          model !== 'claude-sonnet-5-6' &&
+          model !== 'claude-haiku-5-5'
+        ) {
+          throw new ModelError('temporary', err.message, err.retryAfterMs);
+        }
+        throw err;
       }
-      if (count > MONTHLY_CHECK_CAP) {
-        throw new ModelError('cap', 'cap: monthly check cap');
+    };
+
+    const store: CardStore = { cards: loaded.cards, checkedAt: loaded.checkedAt };
+    const state = loaded.state;
+
+    return await processDocuments({
+      since,
+      store,
+      state,
+      save: async (nextStore, nextState) => {
+        await saveStore(nextStore, nextState);
+      },
+      deps: {
+        listDocuments: defaultListDocuments,
+        fetchUnits: defaultFetchUnits,
+        writeCard: units => defaultWriteCard(units, countedAsk),
+        findSame: (unit, cards) => defaultFindSame(unit, cards, countedAsk),
+        writerReady: defaultWriterReady,
+        now: () => new Date(),
+      },
+      budget: {
+        deadlineMs: Math.max(0, startedAtMs + NEWS_DEADLINE_MS - Date.now()),
+        maxUnits: Number.MAX_SAFE_INTEGER,
+        beforeWriting,
+      },
+    });
+  } finally {
+    if (tookLock) {
+      try {
+        await redis.del(RUN_LOCK_KEY);
+      } catch (err) {
+        console.error('[NewsRun] Lock release failed:', err);
       }
     }
-    try {
-      return await askModel(model, request, neuronBudget);
-    } catch (err) {
-      if (
-        err instanceof ModelError &&
-        (err.kind === 'rate-limit' || err.kind === 'cap') &&
-        model !== 'claude-sonnet-5-6' &&
-        model !== 'claude-haiku-5-5'
-      ) {
-        throw new ModelError('temporary', err.message, err.retryAfterMs);
-      }
-      throw err;
-    }
-  };
-
-  const store: CardStore = { cards: loaded.cards, checkedAt: loaded.checkedAt };
-  const state = loaded.state;
-
-  return processDocuments({
-    since,
-    store,
-    state,
-    save: async (nextStore, nextState) => {
-      await saveStore(nextStore, nextState);
-    },
-    deps: {
-      listDocuments: defaultListDocuments,
-      fetchUnits: defaultFetchUnits,
-      writeCard: units => defaultWriteCard(units, countedAsk),
-      findSame: (unit, cards) => defaultFindSame(unit, cards, countedAsk),
-      writerReady: defaultWriterReady,
-      now: () => new Date(),
-    },
-    budget: {
-      deadlineMs: NEWS_DEADLINE_MS,
-      maxUnits: Number.MAX_SAFE_INTEGER,
-      beforeWriting,
-    },
-  });
+  }
 }

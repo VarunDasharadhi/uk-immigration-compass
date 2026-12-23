@@ -4,7 +4,7 @@ import path from 'path';
 import modelsConfig from '../../data/news-models.json';
 import { ModelError, askModel } from './models.js';
 import { officialStart } from './officialStart.js';
-import { cardIdFor, consumeRateLimitRetryAfterMs, processDocuments, runNews } from './run.js';
+import { cardIdFor, consumeRateLimitRetryAfterMs, processDocuments, runNews, unitTextHash } from './run.js';
 import { findSame } from './same.js';
 import { fetchUnits, listDocuments, splitRules } from './sources.js';
 import * as cache from '../cache.js';
@@ -322,11 +322,13 @@ test('test_3_unsure_holds_unit_without_card_then_retries_and_adds_once', async (
   );
   const store: CardStore = { cards: [], checkedAt: '' };
   const state: NewsState = { units: {}, docs: {} };
+  let currentNow = fixedNow;
   const deps = makeDeps({
     listDocuments: async () => [doc],
     fetchUnits: async () => [unit],
     findSame,
     writerReady: () => false,
+    now: () => new Date(currentNow),
   });
 
   const first = await processDocuments({
@@ -345,7 +347,9 @@ test('test_3_unsure_holds_unit_without_card_then_retries_and_adds_once', async (
     cardId: null,
   });
   expect(state.docs[doc.url]).toBeUndefined();
+  expect(state.units[unit.key].lastTried).toBe('2026-12-23');
 
+  currentNow = new Date('2026-12-24T12:00:00.000Z');
   answer = 'new';
   const second = await processDocuments({
     since: '2025-12-23',
@@ -695,6 +699,8 @@ test('test_7_govuk_down_changes_nothing_and_one_failing_document_does_not_stop_o
 
 function defaultRunNewsCache(cards: StoredCard[] = []) {
   const redis = {
+    set: jest.fn().mockResolvedValue('OK'),
+    del: jest.fn().mockResolvedValue(1),
     incrby: jest.fn(),
     expire: jest.fn().mockResolvedValue(1),
   };
@@ -907,4 +913,273 @@ test('test_21_a_kept_title_survives_a_newer_page', async () => {
   expect(store.cards).toHaveLength(1);
   expect(store.cards[0].sources).toHaveLength(2);
   expect(store.cards[0].title).toBe('Example Bill: the whole subject');
+});
+
+test('test_f3_card_already_saved_before_state_is_reused_and_marked_done', async () => {
+  const doc = makeDoc({ url: 'https://www.gov.uk/government/news/crash-card', published: '2026-12-01' });
+  const unit = makeUnit(doc);
+  const existingCard: StoredCard = {
+    id: cardIdFor(unit.key),
+    title: 'Already written card',
+    category: 'Work',
+    whatChanges: [{ text: 'A checked point.', quote: unit.text }],
+    whoIsAffected: [],
+    dates: [],
+    sources: [
+      {
+        unitKey: unit.key,
+        url: unit.url,
+        title: unit.docTitle,
+        kind: unit.kind,
+        published: unit.published,
+        ruleDates: [],
+      },
+    ],
+    officialText: unit.text,
+    writer: 'claude-sonnet-5-6',
+    createdAt: fixedNow.toISOString(),
+    updatedAt: fixedNow.toISOString(),
+  };
+  const store: CardStore = { cards: [existingCard], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  const findSame = jest.fn(async () => ({ result: 'new' as const }));
+  const writeCard = jest.fn(async () => makeWriteResult());
+  const result = await processDocuments({
+    since: '2025-12-23',
+    store,
+    state,
+    save: jest.fn(),
+    deps: makeDeps({
+      listDocuments: async () => [doc],
+      fetchUnits: async () => [unit],
+      findSame,
+      writeCard,
+      writerReady: () => true,
+    }),
+    budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+  });
+  expect(result).toMatchObject({ added: 0, written: 0, skipped: null });
+  expect(store.cards).toHaveLength(1);
+  expect(store.cards[0].id).toBe(existingCard.id);
+  expect(findSame).not.toHaveBeenCalled();
+  expect(writeCard).not.toHaveBeenCalled();
+  expect(state.units[unit.key]).toMatchObject({
+    state: 'done',
+    cardId: existingCard.id,
+    textHash: unitTextHash(unit),
+  });
+});
+
+test('test_f4_run_news_takes_and_releases_the_redis_lock', async () => {
+  let redis = defaultRunNewsCache();
+  listDocumentsMock.mockResolvedValue([]);
+  const result = await runNews();
+  expect(result.skipped).toBeNull();
+  expect(redis.set).toHaveBeenCalledWith('news:run-lock', '1', { nx: true, ex: 300 });
+  expect(redis.del).toHaveBeenCalledWith('news:run-lock');
+
+  redis = defaultRunNewsCache();
+  redis.set.mockResolvedValue(null);
+  const locked = await runNews();
+  expect(locked).toEqual({ added: 0, merged: 0, written: 0, held: 0, skipped: 'locked' });
+  expect(getFreshMock).not.toHaveBeenCalled();
+  expect(redis.del).not.toHaveBeenCalled();
+
+  redis = defaultRunNewsCache();
+  redis.set.mockRejectedValue(new Error('redis lock down'));
+  const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const storage = await runNews();
+  expect(storage.skipped).toBe('storage-error');
+  expect(getFreshMock).not.toHaveBeenCalled();
+  expect(redis.del).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+
+  redis = defaultRunNewsCache();
+  getFreshMock.mockRejectedValue(new Error('store load down'));
+  const loadSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const loadFailed = await runNews();
+  expect(loadFailed.skipped).toBe('storage-error');
+  expect(redis.del).toHaveBeenCalledWith('news:run-lock');
+  loadSpy.mockRestore();
+});
+
+test('test_f5_model_call_time_limit_and_time_budget_before_counters', async () => {
+  const redis = defaultRunNewsCache();
+  const doc = makeDoc();
+  const unit = makeUnit(doc);
+  listDocumentsMock.mockResolvedValue([doc]);
+  fetchUnitsMock.mockResolvedValue([unit]);
+  writerReadyMock.mockReturnValue(false);
+  askModelMock.mockResolvedValue({ same_as: 'none' });
+  let nowMs = 1_800_000_000_000;
+  const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => nowMs);
+  try {
+    const startedAt = new Date(nowMs - 180_000);
+    findSameMock.mockImplementation(async (_unit: ChangeUnit, _cards: StoredCard[], ask: any) => {
+      await ask('claude-haiku-5-5', { system: 's', user: 'u', schema: {}, effort: 'low' });
+      nowMs += 100_000;
+      await ask('claude-haiku-5-5', { system: 's', user: 'u', schema: {}, effort: 'low' });
+      return { result: 'new' as const };
+    });
+    const result = await runNews({ startedAt });
+    expect(result.skipped).toBe('time-budget');
+    expect(askModelMock).toHaveBeenCalledTimes(1);
+    const request = askModelMock.mock.calls[0][1];
+    expect(request.timeoutMs).toBe(60_000);
+    expect((redis.incrby as jest.Mock).mock.calls).toHaveLength(1);
+    const stateSaves = setStrictMock.mock.calls.filter(call => call[0] === 'news:state:v1');
+    const savedState = stateSaves[stateSaves.length - 1][1] as NewsState;
+    expect(savedState.units[unit.key]).toBeUndefined();
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
+
+test('test_f5_new_work_stops_200_seconds_after_handler_start', async () => {
+  const redis = defaultRunNewsCache();
+  const doc = makeDoc();
+  const unit = makeUnit(doc);
+  listDocumentsMock.mockResolvedValue([doc]);
+  fetchUnitsMock.mockResolvedValue([unit]);
+  const result = await runNews({ startedAt: new Date(Date.now() - 250_000) });
+  expect(result.skipped).toBe('time-budget');
+  expect(fetchUnitsMock).not.toHaveBeenCalled();
+  expect(findSameMock).not.toHaveBeenCalled();
+  expect(redis.del).toHaveBeenCalledWith('news:run-lock');
+});
+
+test('test_f6_held_unit_retries_once_a_day_up_to_five_times_and_resets_on_change', async () => {
+  const doc = makeDoc();
+  const unit = makeUnit(doc);
+  const findSame = jest.fn(async () => ({ result: 'unsure' as const }));
+  const store: CardStore = { cards: [], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  let currentNow = new Date('2026-12-23T12:00:00.000Z');
+  const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+  const deps = makeDeps({
+    listDocuments: async () => [doc],
+    fetchUnits: async () => [unit],
+    findSame,
+    writerReady: () => false,
+    now: () => new Date(currentNow),
+  });
+  const run = () =>
+    processDocuments({
+      since: '2025-12-23',
+      store,
+      state,
+      save: jest.fn(),
+      deps,
+      budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+    });
+
+  await run();
+  expect(findSame).toHaveBeenCalledTimes(1);
+  expect(state.units[unit.key]).toMatchObject({
+    state: 'held',
+    attempts: 1,
+    lastTried: '2026-12-23',
+  });
+
+  await run();
+  expect(findSame).toHaveBeenCalledTimes(1);
+  expect(state.units[unit.key].attempts).toBe(1);
+
+  for (const day of ['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27']) {
+    currentNow = new Date(`${day}T12:00:00.000Z`);
+    await run();
+  }
+  expect(findSame).toHaveBeenCalledTimes(5);
+  expect(state.units[unit.key]).toMatchObject({
+    state: 'held',
+    attempts: 5,
+    lastTried: '2026-12-27',
+  });
+  expect(logSpy).toHaveBeenCalledTimes(1);
+  expect(String(logSpy.mock.calls[0][0])).toContain(unit.key);
+  expect(String(logSpy.mock.calls[0][0])).not.toContain(unit.text);
+
+  currentNow = new Date('2026-12-28T12:00:00.000Z');
+  await run();
+  expect(findSame).toHaveBeenCalledTimes(5);
+
+  currentNow = new Date('2026-12-29T12:00:00.000Z');
+  const changedUnit = { ...unit, text: `${unit.text} revised wording` };
+  await processDocuments({
+    since: '2025-12-23',
+    store,
+    state,
+    save: jest.fn(),
+    deps: {
+      ...deps,
+      fetchUnits: async () => [changedUnit],
+    },
+    budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+  });
+  expect(findSame).toHaveBeenCalledTimes(6);
+  expect(state.units[unit.key]).toMatchObject({
+    state: 'held',
+    attempts: 1,
+    lastTried: '2026-12-29',
+  });
+  logSpy.mockRestore();
+});
+
+test('test_f9_old_rules_are_kept_on_card_sources_when_a_unit_updates', async () => {
+  const doc = makeDoc({
+    url: 'https://www.gov.uk/government/publications/rules-old',
+    kind: 'rules',
+    published: '2026-12-10',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+  });
+  const unit = makeUnit(doc, {
+    key: `${doc.url}#change`,
+    heading: 'Change',
+    url: doc.url,
+    docTitle: 'Statement of changes: HC 1',
+    kind: 'rules',
+    text: 'The rule takes effect on 1 January 2027.',
+    oldRules: { '2027-01-01': 'certificate' },
+  });
+  const store: CardStore = { cards: [], checkedAt: '' };
+  const state: NewsState = { units: {}, docs: {} };
+  const writeCard = jest.fn(async () => makeWriteResult());
+  await processDocuments({
+    since: '2025-12-23',
+    store,
+    state,
+    save: jest.fn(),
+    deps: makeDeps({
+      listDocuments: async () => [doc],
+      fetchUnits: async () => [unit],
+      writeCard,
+      writerReady: () => true,
+    }),
+    budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+  });
+  expect(store.cards).toHaveLength(1);
+  expect(store.cards[0].sources[0].oldRules).toEqual({ '2027-01-01': 'certificate' });
+
+  const newerDoc = { ...doc, updatedAt: '2026-12-11T00:00:00.000Z' };
+  const changedUnit = {
+    ...unit,
+    updatedAt: newerDoc.updatedAt,
+    text: 'The rule takes effect on 27 January 2027.',
+    oldRules: { '2027-01-27': 'application' as const },
+  };
+  await processDocuments({
+    since: '2025-12-23',
+    store,
+    state,
+    save: jest.fn(),
+    deps: makeDeps({
+      listDocuments: async () => [newerDoc],
+      fetchUnits: async () => [changedUnit],
+      writeCard,
+      writerReady: () => true,
+    }),
+    budget: { deadlineMs: 10_000_000, maxUnits: 100 },
+  });
+  expect(store.cards).toHaveLength(1);
+  expect(store.cards[0].sources[0].oldRules).toEqual({ '2027-01-27': 'application' });
 });

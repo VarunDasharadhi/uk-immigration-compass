@@ -391,3 +391,43 @@ describe('empty register safety', () => {
     await expect(mod.refreshSponsorRegister({ strict: true })).rejects.toThrow(/503/);
   });
 });
+
+describe('multi-town bare names', () => {
+  it('test_f2_bare_name_in_six_towns_is_not_sure_with_one_choice_per_town', async () => {
+    const towns = ['Bristol', 'Leeds', 'Manchester', 'Birmingham', 'Liverpool', 'Sheffield'];
+    const register = [
+      ...towns.flatMap(town => [
+        { name: 'Riverside Medical Practice', town },
+        { name: 'Riverside Medical Practice', town, route: 'Student' },
+      ]),
+    ];
+    const { mod } = await setup({ register });
+    const result = await mod.checkSponsor('Riverside Medical Practice');
+    expect(result.status).toBe('Not Found');
+    expect(result.notes).toMatch(/not sure/i);
+    expect(result.candidates).toHaveLength(towns.length);
+    expect([...new Set((result.candidates ?? []).map(candidate => candidate.town))].sort()).toEqual(
+      [...towns].sort()
+    );
+
+    const withForm = await setup({
+      register: [
+        { name: 'Riverside Medical Practice Ltd', town: 'Bristol' },
+        { name: 'Riverside Medical Practice Ltd', town: 'Leeds' },
+      ],
+    });
+    expect((await withForm.mod.checkSponsor('Riverside Medical Practice Ltd')).status).toBe(
+      'Licensed'
+    );
+
+    const oneTown = await setup({
+      register: [
+        { name: 'Riverside Medical Practice', town: 'Bristol' },
+        { name: 'Riverside Medical Practice', town: 'Bristol', route: 'Student' },
+      ],
+    });
+    expect((await oneTown.mod.checkSponsor('Riverside Medical Practice')).status).toBe(
+      'Licensed'
+    );
+  });
+});

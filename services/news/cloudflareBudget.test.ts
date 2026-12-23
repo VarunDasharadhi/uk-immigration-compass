@@ -148,6 +148,8 @@ function setKeys(): void {
 function makeRedis(start = 0) {
   const values = new Map<string, number>();
   const redis = {
+    set: jest.fn(async () => 'OK'),
+    del: jest.fn(async () => 1),
     incrby: jest.fn(async (key: string, amount: number) => {
       const next = (values.get(key) ?? start) + amount;
       values.set(key, next);
@@ -271,6 +273,8 @@ test('test_3_counter_error_makes_no_call', async () => {
   config.freeCheckers = [GLM];
   const today = new Date().toISOString().slice(0, 10);
   const redis = {
+    set: jest.fn(async () => 'OK'),
+    del: jest.fn(async () => 1),
     incrby: jest.fn(async (key: string, _amount: number) => {
       if (key === `news:cf-neurons:${today}`) throw new Error('counter down');
       return 1;

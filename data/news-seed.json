@@ -37,7 +37,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         }
       ],
       "officialText": "Following EU Exit (effective from 1 October 2021), the UK required passports from EU, EEA, and Swiss nationals, as is the case with nationals from the rest of the world. On the same date, the UK ended its acceptance of the List of Travellers scheme, which allowed people studying in an EU Member State to travel within the EU on an organised educational visit without a passport or visa. The requirement to travel on a passport and hold a visa (if a visa national) was viewed by Germany as a significant barrier to German school groups visiting the UK. The changes address this concern.",
@@ -83,7 +86,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         }
       ],
       "officialText": "The change will correct an inconsistency between the validity criteria of Immigration Rules Appendix Temporary Permission to Stay for Victims of Human Trafficking or Slavery and the caseworker guidance, to accurately reflect that there are two types of application under the route; one via application form FLR (HRO), and one made directly to a relevant competent authority.",
@@ -141,7 +147,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         }
       ],
       "officialText": "These changes are informed by the case of Asylum Aid v SSHD [2025] EWHC 316 (Admin), in which the High Court quashed the Immigration Rules in relation to its application to dependants of stateless persons. Appendix Statelessness was introduced in January 2024 to simplify and replace the previous Part 14: Stateless Persons Immigration Rules, which permitted partners and children of stateless people to apply as a dependant on their sponsor’s application. Appendix Statelessness introduced the requirement for all dependants who were not themselves stateless or were overseas to apply to come to or stay in the UK under the family route set out in Appendix FM. In February 2025, the High Court quashed these changes. Since then, any dependant applications have been considered under the previous Part 14: Stateless Persons family member rules. These Autumn changes simplify the rest of Part 14: Stateless Persons.",
@@ -191,7 +200,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         }
       ],
       "officialText": "As set out in the Immigration White Paper (Restoring Control over the Immigration System), we are introducing new requirements for English language in relation to economic migration routes.",
@@ -236,7 +248,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         }
       ],
       "officialText": "Expansion of the High Potential Individual route, doubling the list of eligible institutions (subject to any exclusions the Secretary of State considers appropriate). This may be, for example, where inclusion of an institution would undermine UK national security or foreign policy. There will also be a cap placed on the route of 8,000 applications per year. This follows a commitment made in the Immigration White Paper, published in May 2025.",
@@ -254,7 +269,7 @@
           "quote": "reduce the duration of stay under the Graduate route to 18 months [...] The change to 18 months will apply to applications submitted on or after 1 January 2027, with PhD graduates continuing to receive three years of leave."
         },
         {
-          "text": "It was later announced that graduates of high-compliance universities with strong labour market outcomes will get two years instead.",
+          "text": "A later plan, announced in the Budget, would set two years for graduates of high-compliance universities where there are strong labour market outcomes. The Budget text gives no start date for this.",
           "quote": "The graduate visa duration will be set at two years for individuals who graduate from high-compliance universities where there are strong labour market outcomes."
         },
         {
@@ -294,7 +309,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         },
         {
           "unitKey": "https://www.gov.uk/government/publications/budget-2026-document#extending-the-graduate-visa-from-18-months-to-two-years-for-eligible-universities",
@@ -308,7 +326,7 @@
       "officialText": "The Immigration White Paper published on 12 May announced the Government’s intention to reduce the duration of stay under the Graduate route to 18 months. The Graduate route currently allows eligible graduates who have successfully completed a UK bachelor’s degree, master’s degree, or other relevant qualification to remain in the UK for two years, and PhD graduates for three years.",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:36:55.826Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z"
+      "updatedAt": "2026-12-23T15:00:00.000Z"
     },
     {
       "id": "gov-af1cda317ede",
@@ -338,7 +356,10 @@
             "2025-11-11",
             "2025-11-25",
             "2026-01-08"
-          ]
+          ],
+          "oldRules": {
+            "2026-01-08": "application"
+          }
         }
       ],
       "officialText": "This document also makes these smaller changes: Changes to Appendix Global Talent; Changes to Appendix Global Talent: Prestigious Prizes; Changes to the EU Settlement Scheme (EUSS); Deletion of obsolete Immigration Rules pertaining to the Tier 1 (Entrepreneur) visa.; Changes to Appendix Sports Governing Bodies; Changes to Appendix Government Authorised Exchange schemes; Changes to Appendix Child Student - Safeguarding; Student Route Maintenance Requirement Annual Uplift; Changes to the continuous residence rules; Changes to align drafting across the Immigration Rules",
@@ -769,7 +790,7 @@
           "url": "https://www.gov.uk/government/news/the-governments-response-to-the-macs-seasonal-worker-review",
           "title": "The government's response to the MAC's Seasonal Worker review",
           "kind": "news",
-          "published": "2026-02-12",
+          "published": "2026-01-29",
           "ruleDates": []
         }
       ],
@@ -947,8 +968,8 @@
           "quote": "five years to 30 months [...] individuals who claimed asylum or made further submissions on or after 2 March 2026 (the date of the Home Secretary’s announcement). This change will not however apply to claims made by individuals who are accepted as being unaccompanied asylum-seeking child (UASC)"
         },
         {
-          "text": "Refugees will be able to apply for further permission to stay before their 30-month leave ends.",
-          "quote": "reduced from five years to 30 months in the Rules. An application for further permission to stay can be made before the expiry of this leave."
+          "text": "Refugees will be able to apply for further permission to stay before their 30-month leave ends. Applications should be made in the last 28 days of that permission.",
+          "quote": "reduced from five years to 30 months in the Rules. An application for further permission to stay can be made before the expiry of this leave.[...]Applications for further permission to stay should be made within the last 28 days"
         },
         {
           "text": "At a 30-month review, refugees who still need protection will have it renewed, while those whose countries are by then considered safe will be expected to return home.",
@@ -957,10 +978,6 @@
         {
           "text": "Adults and children given 5 years' leave after an asylum claim or further submissions made by 1 March 2026 can still apply for settlement after 5 years.",
           "quote": "Adults and accompanied and unaccompanied children granted 5 years leave as a result of an asylum claim or further submissions made by 1 March 2026 will remain eligible to apply for settlement after 5 years"
-        },
-        {
-          "text": "Under the 'core protection' model, refugees in the UK will have to wait 20 years for settlement, unless they switch to a legal visa route.",
-          "quote": "refugees in the UK will have to wait 20 years for settlement, unless they switch to a legal visa route, as part of the ‘core protection’ model."
         },
         {
           "text": "Family reunion stays paused while new rules are designed. They will bring the money and integration requirements in line with those for British citizens.",
@@ -1031,7 +1048,7 @@
       "officialText": "The refugee model will shift from permanent to temporary for those who claim asylum from 2 March.",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:37:59.612Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z"
+      "updatedAt": "2026-12-23T15:00:00.000Z"
     },
     {
       "id": "gov-1eb2eaf77a45",
@@ -1072,6 +1089,14 @@
       ],
       "sources": [
         {
+          "unitKey": "https://www.gov.uk/government/news/visa-brake-imposed-on-4-countries-after-widespread-visa-abuse#visa-brake-imposed-on-4-countries-after-widespread-visa-abuse",
+          "url": "https://www.gov.uk/government/news/visa-brake-imposed-on-4-countries-after-widespread-visa-abuse",
+          "title": "Visa brake imposed on 4 countries after widespread visa abuse",
+          "kind": "news",
+          "published": "2026-03-04",
+          "ruleDates": []
+        },
+        {
           "unitKey": "https://www.gov.uk/government/publications/statement-of-changes-to-the-immigration-rules-hc-1619-5-march-2026#introduction-of-the-visa-brake",
           "url": "https://www.gov.uk/government/publications/statement-of-changes-to-the-immigration-rules-hc-1619-5-march-2026/explanatory-memorandum-to-the-statement-of-changes-in-the-immigration-rules-hc-1691-5-march-2026-accessible",
           "title": "Statement of changes to the Immigration Rules: HC 1691, 5 March 2026",
@@ -1085,14 +1110,6 @@
             "2026-04-29",
             "2026-07-01"
           ]
-        },
-        {
-          "unitKey": "https://www.gov.uk/government/news/visa-brake-imposed-on-4-countries-after-widespread-visa-abuse#visa-brake-imposed-on-4-countries-after-widespread-visa-abuse",
-          "url": "https://www.gov.uk/government/news/visa-brake-imposed-on-4-countries-after-widespread-visa-abuse",
-          "title": "Visa brake imposed on 4 countries after widespread visa abuse",
-          "kind": "news",
-          "published": "2026-03-26",
-          "ruleDates": []
         }
       ],
       "officialText": "The number of asylum claims from people who arrived in the UK on a visa or other leave have nearly tripled since the year ending September 2022. In the year ending September 2025, 38% (41,100) of asylum seekers had previously entered the UK on a visa or other leave with relevant documentation. The accredited statistics for the year ending September 2025 are published on Gov.uk.[^3]",
@@ -1177,7 +1194,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "As part of the Restoring Order and Control statement, the Government set out plans to change the Further Submissions process which allows individuals to submit new evidence if their asylum claim has been refused or withdrawn and they have exhausted all of their appeal rights.",
@@ -1439,7 +1460,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "The following arrangements are being made for prison officers:",
@@ -1959,6 +1984,10 @@
         {
           "text": "On the Skilled Worker and Scale Up routes, the language requirement will also apply at the settlement stage, as well as the requirements for limited permission (temporary permission to stay).",
           "quote": "the rules applying to the Skilled Worker route and Scale Up routes are accordingly amended to apply the language requirement at settlement stage in addition to the requirements specified for a limited permission."
+        },
+        {
+          "text": "For routes covered by Appendix KoLL, the date of the application decides the level of the English test: B1 before 26 March 2027, and B2 on or after that date.",
+          "quote": "where the date of application is before 26 March 2027, that the applicant has passed an English language test in speaking and listening, at a minimum level B1[...]where the date of application is on or after 26 March 2027, that the applicant has passed an English language test in speaking and listening, at a minimum level B2"
         }
       ],
       "whoIsAffected": [
@@ -2008,7 +2037,7 @@
       "officialText": "This change increases the English language requirement for settlement to B2 level under the Common European Framework of Reference for Languages (CEFR) for a number of immigration routes where the existing requirement is at B1 level. The changes apply to those routes covered by Appendix KoLL; Appendix Skilled Worker; Appendix Tier 2 Minister of Religion; Appendix Representative of an Overseas Business; Appendix UK Ancestry; Appendix Global Talent; Appendix Scale Up; Appendix Innovator Founder; Appendix International Sportsperson; Appendix Child Relative (Sponsors with Protection); Appendix Long Residence; Appendix Bereaved Partner; Appendix Private Life; and Appendix Settlement Family Life; and make consequential amendments to Appendix English Language.",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:39:56.874Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z"
+      "updatedAt": "2026-12-23T15:00:00.000Z"
     },
     {
       "id": "gov-f7ea5a2e3f98",
@@ -2506,7 +2535,7 @@
         {
           "date": "2027",
           "event": "Refugee work route opens for applications in spring",
-          "kind": "starts",
+          "kind": "other",
           "quote": "A separate refugee work route will open for applications in spring 2027.",
           "unitKey": "https://www.gov.uk/government/news/lead-sponsor-applications-open-in-step-towards-refugee-arrivals#lead-sponsor-applications-open-in-step-towards-refugee-arrivals"
         },
@@ -2516,6 +2545,13 @@
           "kind": "other",
           "quote": "with the first arrivals in autumn 2027.",
           "unitKey": "https://www.gov.uk/government/news/mahmood-myreforms-will-save-the-asylum-system-for-a-generation#mahmood-my-reforms-will-save-the-asylum-system-for-a-generation"
+        },
+        {
+          "date": "2026-10-29",
+          "event": "Applications open for lead sponsors",
+          "kind": "starts",
+          "quote": "Applications open today (29 October) for charities to become lead sponsors",
+          "unitKey": "https://www.gov.uk/government/news/lead-sponsor-applications-open-in-step-towards-refugee-arrivals#lead-sponsor-applications-open-in-step-towards-refugee-arrivals"
         }
       ],
       "sources": [
@@ -2539,7 +2575,7 @@
       "officialText": "New safe and legal refugee routes, alongside reforms to human rights and modern slavery laws, to prevent abuse of the asylum system.",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:41:39.110Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z"
+      "updatedAt": "2026-12-23T15:00:00.000Z"
     },
     {
       "id": "gov-efad394ae767",
@@ -2972,6 +3008,14 @@
           "quote": "For immigration purposes, a “family” will now normally mean relationships within the immediate family unit.\n\nThis means a spouse or partner, parent, or a child under 18…\n\nApart from in truly exceptional circumstances…"
         },
         {
+          "text": "A family member overseas would not be able to make a \"family life\" claim to come to the UK. The claim would have to be made by a sponsor in the UK.",
+          "quote": "for someone overseas to come to the UK on Article 8 grounds…\n\nA “family life” claim must be made by a UK-based sponsor…\n\nAnd cannot be made by family member overseas."
+        },
+        {
+          "text": "No weight would be given to an Article 8 claim (right to private and family life) when someone is in the UK illegally.",
+          "quote": "And that no weight should be given to an Article 8 claim when someone is here illegally."
+        },
+        {
           "text": "Under the planned rules, courts will have to consider how long and how often a parent has been in contact with their child when considering if family life exists.",
           "quote": "New reforms will mean that courts will have to consider how long and how often a parent has been in contact with their child when considering if family life exists."
         },
@@ -2982,6 +3026,10 @@
         {
           "text": "People who knowingly make a dishonest modern slavery claim, or raise modern slavery information after getting notice of their removal, will lose access to protections under the planned law.",
           "quote": "A ‘bad faith’ modern slavery claim will be defined in law, meaning that individuals who knowingly make a dishonest claim or raise modern slavery information after being given notice of their removal will be disqualified from protections."
+        },
+        {
+          "text": "People who are a threat to public order or national security would not get modern slavery protection. This includes any foreign national with a custodial sentence, even a suspended one.",
+          "quote": "anyone who poses a threat to public order or national security…\n\nWill not receive modern slavery protection and support.\n\nThis includes any foreign national who has received a custodial sentence…\n\nIncluding if that sentence was suspended."
         }
       ],
       "whoIsAffected": [
@@ -3024,7 +3072,7 @@
           "url": "https://www.gov.uk/government/news/asylum-seekers-will-pay-towards-costs-of-accommodation",
           "title": "Asylum seekers will pay towards costs of accommodation",
           "kind": "news",
-          "published": "2026-07-02",
+          "published": "2026-06-30",
           "ruleDates": []
         },
         {
@@ -3055,7 +3103,7 @@
       "officialText": "As delivered by the Rt Hon Shabana Mahmood MP, Secretary of State for the Home Office",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:42:22.467Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z",
+      "updatedAt": "2026-12-23T15:00:00.000Z",
       "keepTitle": true
     },
     {
@@ -3266,7 +3314,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "This change to SU11.4 will confirm that an applicant will additionally be classed as having been in breach of immigration laws if they previously acted to frustrate immigration controls. This is to ensure provisions apply equally to those in the UK and those outside of the UK applying for Entry Clearance. This change means applicants in the UK who previously failed to report for bail or absconded from bail or custody can now be refused on that basis.",
@@ -3315,7 +3367,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         },
         {
           "unitKey": "https://www.gov.uk/government/news/victims-freed-from-abusive-employers-under-new-visa-rules#victims-freed-from-abusive-employers-under-new-visa-rules",
@@ -3372,7 +3428,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "Appendix FM and Appendix Private Life are amended so that families in the Family Returns Process can raise Article 8/private life or family life claims without having to make a formal valid application, pay a fee, or use a specified form. Instead, they can give their claim directly to Home Office staff. This process is already in operation, and the Rules have been amended accordingly to formalise this and provide a legal basis.",
@@ -3425,7 +3485,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "Amendment to Paragraph 34G(4) of the Rules",
@@ -3465,7 +3529,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "The eligibility requirements for Appendix Victim of Domestic Abuse (VDA) currently cater for spouses, partners and their children whose relationship has broken down because of domestic abuse and where they had entered the UK with a legitimate expectation of settlement based on their relationship.",
@@ -3533,7 +3601,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "At the May 2025 UK-EU summit, the UK and the European Union (EU) agreed that the UK would seek to rejoin the Erasmus+ programme, which is the EU’s main programme for education, training, youth, and sport activities.",
@@ -3601,7 +3673,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "Appendix EU changes",
@@ -3650,7 +3726,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "This change removes the requirement for dependent children on the Hong Kong British National (Overseas) (BN(O)) route to complete a five-year continuous residence period before qualifying for settlement. This will enable eligible dependent children to settle alongside their parents, where their parents meet the settlement requirements, and where they would otherwise be prevented from doing so by the continuous residence requirement. This will align the BN(O) route with the well-established approach under other immigration routes.",
@@ -3699,7 +3779,11 @@
             "2026-10-29",
             "2026-11-30",
             "2026-12-09"
-          ]
+          ],
+          "oldRules": {
+            "2026-10-29": "application",
+            "2026-11-30": "application"
+          }
         }
       ],
       "officialText": "This document also makes these smaller changes: Changes to Appendix T2 Minister of Religion; Changes to Appendix Temporary Work – Religious Worker; Change to the name of a service provider; Government Authorised Exchange (GAE) schemes; Changes in Appendix Visitor: Permitted Activities to improve clarification; Change to introduce a new definition for “Entertainment staff”; Update in Appendix A to remove outdated provisions relating to Tier 1 (Entrepreneur) and Tier 1 (Investor); Removal of provisions in Appendix Start-up related to main applicants no longer eligible to apply; Annual Uplift to the Student Route Maintenance Requirement; Minor change to the BN(O) definitions; Appendix Long Residence: changes to remove inconsistencies; Appendix CRP - Addition of age requirement to Eligibility",
@@ -3993,6 +4077,18 @@
         {
           "text": "People who have claimed benefits will need 5 years in a row without them before they apply for settlement.",
           "quote": "those who have claimed benefits must have had 5 continuous years without falling on the state before they make their application."
+        },
+        {
+          "text": "The settlement rules at the time of the decision apply, not the rules when a person arrived.",
+          "quote": "the rules around settlement are determined when a settlement decision is made. Not at the point when someone arrives."
+        },
+        {
+          "text": "The 3-year path is planned for people earning over £125,000 and for people who arrive on the highest talent schemes.",
+          "quote": "The highest rate taxpayers, earning over £125,000 [...] they will be able to apply for settlement after 3 years, as will those who arrive on our highest talent schemes."
+        },
+        {
+          "text": "The arrangements for care workers will also apply to public sector workers in healthcare and education roles named by the Migration Advisory Committee, such as auxiliary nurses.",
+          "quote": "This same transitional arrangement will be applied to public sector workers in roles identified by the Migration Advisory Committee. In healthcare and education, such as auxiliary nurses. [...] only to those who joined before this government published the Immigration White Paper in May 2025"
         }
       ],
       "whoIsAffected": [
@@ -4035,7 +4131,7 @@
       "officialText": "Home Secretary Shabana Mahmood's statement on earned settlement.",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:47:13.872Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z"
+      "updatedAt": "2026-12-23T15:00:00.000Z"
     },
     {
       "id": "gov-cc9873e6758c",
@@ -4133,12 +4229,16 @@
           "quote": "A Skilled Worker who is paid at least £50,271 by their sponsor may continue to qualify for settlement after five years. [...] A Skilled Worker in an eligible public service occupation at Regulated Qualifications Framework (RQF) Level 6 (i.e. bachelor’s degree level) or above, as set out in Table 3 of Appendix Skilled Occupations, may also be eligible to settle after five years."
         },
         {
+          "text": "The five-year route at £50,271 also needs pay at or above the going rate for the job, and a sponsor who still needs the worker.",
+          "quote": "The sponsor must confirm that they still require the applicant to work for them for the foreseeable future[...]Salary of at least £50,271 per year At least the going rate listed in Tables 1, 1a or 3 to 5 of Appendix Skilled Occupations"
+        },
+        {
           "text": "The five-year chance is one-off for people who rely on earnings of £50,271 or on the transitional protection. The one-off limit does not apply to eligible public service jobs at RQF level 6 and above.",
           "quote": "Access to the five-year pathway for those relying on the transitional arrangements will be provided on a one-off basis. The same approach will apply to Skilled Workers seeking to qualify for settlement after five years on the basis of earnings of at least £50,271.[...]The one-time offer does not apply to eligible RQF 6 and above public service occupations"
         },
         {
-          "text": "People who miss the period to apply for this one-off chance, or are refused after 27 January 2027, will not be able to use it again. Those with transitional protection will need another five years. Other Skilled Workers may apply under the wider earned settlement rules once they start.",
-          "quote": "Applicants who do not apply within the specified period for their one-off opportunity, or whose settlement application is refused after 27 January 2027, will not be able to apply again. Those eligible for the transitional arrangements will need to complete a further five-year qualifying period.[...]Other Skilled Workers may apply under the wider Earned Settlement model once implemented, subject to meeting the applicable requirements."
+          "text": "People who miss the period to apply for this one-off chance, or are refused on an application made on or after 27 January 2027, will not be able to use it again. Those with transitional protection will need another five years. Other Skilled Workers may apply under the wider earned settlement rules once they start.",
+          "quote": "must not have been refused settlement as a Skilled Worker as a result of an application made on or after 27 January 2027[...]Those eligible for the transitional arrangements will need to complete a further five-year qualifying period. Other Skilled Workers may apply under the wider Earned Settlement model once implemented"
         },
         {
           "text": "Applicants will be expected to apply within 28 days of completing five years. People whose permission goes beyond five years when the rules start can apply any time before it expires. Similar protection will apply to people who have already completed five years by then.",
@@ -4192,13 +4292,17 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "Earned Settlement is the Government’s new framework for settlement, under which the time it takes to qualify will reflect an individual’s contribution, integration and compliance, rather than being based primarily on time spent in the UK.",
       "writer": "claude-sonnet-5-6",
       "createdAt": "2026-12-23T12:51:05.908Z",
-      "updatedAt": "2026-12-23T14:00:00.000Z"
+      "updatedAt": "2026-12-23T15:00:00.000Z"
     },
     {
       "id": "gov-e030d8984d01",
@@ -4281,7 +4385,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "The Government is imposing a visa penalty under the Nationality and Borders Act 2022 in response to Eritrea’s continued refusal to cooperate on returns. Since March 2026, Eritrea has refused to facilitate enforced and escorted returns, including the return of Foreign National Offenders (FNOs), despite sustained diplomatic engagement by UK officials. This instrument gives effect to that penalty by suspending the power to grant entry clearance to Eritrean nationals on the Visit route, with the aim of encouraging a restoration of cooperation on returns. A limited number of exceptions to this penalty will apply to ensure the UK remains compliant with its international commitments. These include exceptions relating to international trade arrangements, court proceedings, and other specified circumstances.",
@@ -4359,7 +4467,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "The Immigration White Paper sets out the replacement of the Immigration Salary List (ISL) with a new Temporary Shortage List (TSL). The ISL allowed occupations in shortage to qualify for Skilled Worker visas at a reduced salary threshold. The new TSL allows access to Skilled Worker visas for occupations below graduate level (Regulated Qualifications Framework (RQF) 6), where they are key to the Industrial Strategy or critical infrastructure, where the Migration Advisory Committee (MAC) has advised it is justified, where there is a workforce strategy in place, and where employers seeking to recruit from abroad are committed to playing their part in increasing recruitment from the domestic workforce.",
@@ -4404,7 +4516,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "This change deletes Part 11A of the Immigration Rules which is in effect “redundant” given the EU Temporary Protection Directive that enabled it to be enforced was revoked by Statutory Instrument, “The Immigration, Nationality and Asylum (EU Exit) Regulations 2019”, which came into effect at the end of the EU transition period (31 December 2020).",
@@ -4450,7 +4566,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "This change introduces an additional requirement in Appendix FM enabling decision makers to consider all relevant evidence when assessing whether employment or income relied upon to meet the financial requirement is genuine and has not been manipulated or artificially inflated for the purpose of reaching that requirement.",
@@ -4500,7 +4620,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "The Transit Without Visa (TWOV) Scheme permits specified visa nationals travelling through the United Kingdom by air to transit landside without obtaining a visa in advance, provided they meet specified eligibility requirements and hold appropriate permission for onward travel to another destination.",
@@ -4543,7 +4667,11 @@
             "2027-01-01",
             "2027-01-04",
             "2027-01-27"
-          ]
+          ],
+          "oldRules": {
+            "2027-01-01": "certificate",
+            "2027-01-27": "application"
+          }
         }
       ],
       "officialText": "This document also makes these smaller changes: English Language: new Scottish qualification regulator and awarding body; Appendix Finance – funding clarification; Appendix Ukraine: changes to the provisions for Third Country National dependants; Removal of Leave to Enter and Leave to Remain Rules for Tier 1 (Investor) Migrants; Changes to Appendix VDA: Clarifications and corrections; Part 1 – correction and clarification; “Appendix ECAA: Settlement” was omitted from the list of routes in paragraph A34.; Part Suitability - correction; Changes relating to Erasmus+ in Appendix Child Student and Appendix Student; Deletion of redundant paragraphs in Appendix A: Attributes",

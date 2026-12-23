@@ -231,11 +231,34 @@ function distinctEntriesByName(entries: RegisterEntry[]): RegisterEntry[] {
   return result;
 }
 
+function distinctEntriesByTown(entries: RegisterEntry[]): RegisterEntry[] {
+  const seen = new Set<string>();
+  const result: RegisterEntry[] = [];
+  for (const e of entries) {
+    const key = (e.town || '').trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(e);
+  }
+  return result;
+}
+
+const EXACT_AMBIGUOUS_NOTE =
+  'We are not sure which company is meant. Choose the company you intended from the matches below.';
+
 function searchRegisterExact(name: string): ExactSponsorMatch | null {
   if (workerRegister.length === 0) return null;
   const qRaw = name.toLowerCase().trim();
   const rawMatches = workerRegister.filter(e => e.name.toLowerCase().trim() === qRaw);
   if (rawMatches.length > 0) {
+    const towns = new Set(rawMatches.map(e => (e.town || '').trim().toLowerCase()));
+    if (rawMatches.every(e => !legalName(e.name).form) && towns.size > 1) {
+      return {
+        kind: 'ambiguous',
+        entries: distinctEntriesByTown(rawMatches),
+        note: EXACT_AMBIGUOUS_NOTE,
+      };
+    }
     return { kind: 'licensed', entries: rawMatches };
   }
 
@@ -253,13 +276,17 @@ function searchRegisterExact(name: string): ExactSponsorMatch | null {
     let ambiguous = forms.size > 1 || (forms.size === 1 && matches.some(e => !legalName(e.name).form));
     const rawNames = new Set(matches.map(e => e.name.toLowerCase().trim()));
     const towns = new Set(matches.map(e => (e.town || '').trim().toLowerCase()));
+    const allNoForm = matches.every(e => !legalName(e.name).form);
+    if (!ambiguous && allNoForm && towns.size > 1) ambiguous = true;
     if (!ambiguous && rawNames.size > 1 && towns.size > 1) ambiguous = true;
 
     if (ambiguous) {
       return {
         kind: 'ambiguous',
-        entries: distinctEntriesByName(matches),
-        note: 'We are not sure which company is meant. Choose the company you intended from the matches below.',
+        entries: allNoForm && towns.size > 1
+          ? distinctEntriesByTown(matches)
+          : distinctEntriesByName(matches),
+        note: EXACT_AMBIGUOUS_NOTE,
       };
     }
     return { kind: 'licensed', entries: matches };

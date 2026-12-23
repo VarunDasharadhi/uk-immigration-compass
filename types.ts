@@ -39,6 +39,7 @@ export interface NewsItem {
   createdAt: string;
   updatedAt: string;
   aiWritten?: boolean;
+  pointCount?: number;
   officialSources?: { title: string; url: string }[];
 }
 

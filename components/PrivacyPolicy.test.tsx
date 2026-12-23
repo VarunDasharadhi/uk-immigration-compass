@@ -48,3 +48,10 @@ test('test_8_privacy_sentence_names_cloudflare_only_when_cf_model_is_listed', ()
     'Public GOV.UK text is sent to Anthropic and OpenRouter to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent.'
   );
 });
+
+test('test_f12_privacy_names_the_sponsor_history_source', () => {
+  render(<PrivacyPolicy />);
+  expect(
+    screen.getByText(/licensed-sponsors-uk\.com, a site not\s+run by the government/i)
+  ).toBeInTheDocument();
+});

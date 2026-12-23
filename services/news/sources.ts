@@ -445,6 +445,69 @@ function extractRuleDates(statementHtml: string | null | undefined): string[] {
   return [...dates].sort();
 }
 
+type OldRuleKind = 'application' | 'certificate';
+
+const RULE_GROUP_DATE =
+  /shall\s+take\s+effect(?:\s+at\s+\d{3,4}(?:\s*(?:GMT|BST))?)?\s+on\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})/i;
+
+function oldRuleKindForGroup(block: string): OldRuleKind | null {
+  if (!/will be decided in accordance with the Immigration Rules in force on/i.test(block)) {
+    return null;
+  }
+  const match = /In relation to those changes,([\s\S]*?)such applications will be decided/i.exec(block);
+  if (!match) return null;
+  const relation = match[1];
+  const hasCertificate =
+    /certificate\s+of\s+sponsorship[\s\S]*?\bissued\b[\s\S]*?\bbefore\b/i.test(relation);
+  const hasApplication =
+    /\bapplications?\b[\s\S]*?\b(?:has|have)\s+been\s+made\s+before\b/i.test(relation);
+  if (hasCertificate && hasApplication) return null;
+  if (hasCertificate) return 'certificate';
+  if (hasApplication) return 'application';
+  return null;
+}
+
+function extractOldRules(statementHtml: string | null | undefined): Record<string, OldRuleKind> {
+  if (!statementHtml) return {};
+  const headings = extractHeadings(statementHtml);
+  let start = 0;
+  let end = statementHtml.length;
+  const implementationIndex = headings.findIndex(heading =>
+    /^implementation\b/i.test(heading.text.trim())
+  );
+  if (implementationIndex >= 0) {
+    const level = headings[implementationIndex].level;
+    start = headings[implementationIndex].end;
+    for (let index = implementationIndex + 1; index < headings.length; index += 1) {
+      if (headings[index].level <= level) {
+        end = headings[index].start;
+        break;
+      }
+    }
+  }
+  const groups = new Map<string, { kind: OldRuleKind | null }>();
+  for (const block of extractBlocks(statementHtml.slice(start, end))) {
+    const dateMatch = RULE_GROUP_DATE.exec(block);
+    if (!dateMatch) continue;
+    const day = Number(dateMatch[1]);
+    const month = MONTHS.indexOf(dateMatch[2].toLowerCase()) + 1;
+    if (month < 1 || day < 1) continue;
+    const date = `${dateMatch[3]}-${pad2(month)}-${pad2(day)}`;
+    const kind = oldRuleKindForGroup(block);
+    const existing = groups.get(date);
+    if (!existing) {
+      groups.set(date, { kind });
+    } else if (existing.kind !== kind) {
+      existing.kind = null;
+    }
+  }
+  const oldRules: Record<string, OldRuleKind> = {};
+  for (const [date, entry] of groups) {
+    if (entry.kind) oldRules[date] = entry.kind;
+  }
+  return oldRules;
+}
+
 function memorandumUrlToAbsolute(memorandumUrl: string | null | undefined): string | null {
   if (!memorandumUrl) return null;
   if (memorandumUrl.startsWith('http://') || memorandumUrl.startsWith('https://')) {
@@ -489,6 +552,7 @@ export function splitRules(
   const memoHtml = memorandumHtml || '';
   const startText = memoHtml ? extractStartText(memoHtml, extractHeadings(memoHtml)) : '';
   const ruleDates = extractRuleDates(statementHtml);
+  const oldRules = extractOldRules(statementHtml);
   const pageUrl = memorandumUrlToAbsolute(memorandumUrl) || doc.url;
 
   const headings = extractHeadings(memoHtml);
@@ -503,16 +567,16 @@ export function splitRules(
   if (!memorandumUrl || !memoHtml.trim() || overviewItems.length === 0 || section5Index < 0) {
     const body = cleanText(memoHtml || statementHtml || '');
     const text = [doc.description.trim(), body].filter(Boolean).join('\n\n');
-    return [
-      makeUnit(
-        doc,
-        pageUrl,
-        doc.title,
-        text,
-        startText,
-        ruleDates
-      ),
-    ];
+    const unit = makeUnit(
+      doc,
+      pageUrl,
+      doc.title,
+      text,
+      startText,
+      ruleDates
+    );
+    if (Object.keys(oldRules).length > 0) unit.oldRules = { ...oldRules };
+    return [unit];
   }
 
   let section6Index = -1;
@@ -635,6 +699,9 @@ export function splitRules(
     );
   }
 
+  if (Object.keys(oldRules).length > 0) {
+    for (const unit of units) unit.oldRules = { ...oldRules };
+  }
   return units;
 }
 
@@ -678,6 +745,16 @@ function apiContentUrl(url: string): string {
 interface ContentPage {
   body: string;
   attachments: Record<string, unknown>[];
+  firstPublishedAt: string | null;
+}
+
+function firstPublishedDate(payload: Record<string, unknown>): string | null {
+  const raw = payload.first_published_at;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (Number.isNaN(Date.parse(trimmed))) return null;
+  return dateInLondon(trimmed);
 }
 
 function parseContentPayload(payload: unknown): ContentPage {
@@ -690,6 +767,7 @@ function parseContentPayload(payload: unknown): ContentPage {
     attachments: Array.isArray(details.attachments)
       ? details.attachments.filter(isRecord)
       : [],
+    firstPublishedAt: firstPublishedDate(payload),
   };
 }
 
@@ -744,8 +822,13 @@ async function backupUnit(doc: OfficialDoc, page: ContentPage): Promise<ChangeUn
 export async function fetchUnits(doc: OfficialDoc): Promise<ChangeUnit[]> {
   const pagePayload = await fetchJson(apiContentUrl(doc.url));
   const page = parseContentPayload(pagePayload);
+  // A Statement of Changes can reach GOV.UK a day after it was laid, so its own listed date stays.
+  const unitDoc =
+    page.firstPublishedAt && doc.kind !== 'rules'
+      ? { ...doc, published: page.firstPublishedAt }
+      : doc;
 
-  if (doc.kind === 'rules') {
+  if (unitDoc.kind === 'rules') {
     const html = htmlAttachments(page);
     const statement = html.find(attachment => {
       const title = attachmentTitle(attachment);
@@ -769,41 +852,41 @@ export async function fetchUnits(doc: OfficialDoc): Promise<ChangeUnit[]> {
       !cleanText(statementHtml) &&
       !cleanText(memorandumHtml)
     ) {
-      const backup = await backupUnit(doc, page);
+      const backup = await backupUnit(unitDoc, page);
       if (backup) return [backup];
       throw new Error('GOV.UK document had no body text');
     }
 
     const memorandumUrl = memorandum ? attachmentUrl(memorandum) : null;
-    return splitRules(doc, memorandumUrl, memorandumHtml, statementHtml);
+    return splitRules(unitDoc, memorandumUrl, memorandumHtml, statementHtml);
   }
 
-  if (doc.kind === 'budget') {
+  if (unitDoc.kind === 'budget') {
     const html = htmlAttachments(page);
     const attachment = html.find(entry => attachmentTitle(entry).includes('budget'));
     if (attachment && attachmentUrl(attachment)) {
       const url = attachmentUrl(attachment) as string;
       const body = await fetchAttachmentBody(url);
       if (!cleanText(body)) {
-        const backup = await backupUnit(doc, page);
+        const backup = await backupUnit(unitDoc, page);
         if (backup) return [backup];
         throw new Error('GOV.UK document had no body text');
       }
       const absoluteUrl = absoluteGovukUrl(url);
-      return splitBudget(doc, absoluteUrl, body);
+      return splitBudget(unitDoc, absoluteUrl, body);
     }
     if (!cleanText(page.body)) {
-      const backup = await backupUnit(doc, page);
+      const backup = await backupUnit(unitDoc, page);
       if (backup) return [backup];
       throw new Error('GOV.UK document had no body text');
     }
-    return splitBudget(doc, doc.url, page.body);
+    return splitBudget(unitDoc, unitDoc.url, page.body);
   }
 
   if (!cleanText(page.body)) {
-    const backup = await backupUnit(doc, page);
+    const backup = await backupUnit(unitDoc, page);
     if (backup) return [backup];
     throw new Error('GOV.UK document had no body text');
   }
-  return wholePage(doc, page.body);
+  return wholePage(unitDoc, page.body);
 }

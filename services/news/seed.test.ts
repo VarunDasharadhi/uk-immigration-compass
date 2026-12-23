@@ -22,7 +22,7 @@ test('the ten year settlement card says what happens after a missed or refused a
   const card = cards.find(item => /10 years to settle/.test(item.title)) as StoredCard;
   const text = textOf(card);
   expect(text).toContain('one-off');
-  expect(text).toContain('refused after 27 January 2027');
+  expect(text).toContain('refused on an application made on or after 27 January 2027');
   expect(text).toContain('£25,000');
   expect(text).toContain('28 days');
 });

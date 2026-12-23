@@ -349,3 +349,91 @@ describe('news sources', () => {
     expect(units[0].startText).toBe('');
   });
 });
+
+test('test_f8_units_use_first_published_at_and_keep_updated_at', async () => {
+  const doc: OfficialDoc = {
+    url: 'https://www.gov.uk/government/news/first-date',
+    title: 'First date story',
+    description: 'Short summary',
+    kind: 'news',
+    published: '2026-12-20',
+    updatedAt: '2026-12-21T10:00:00.000Z',
+  };
+  global.fetch = jest.fn(async () =>
+    jsonResponse({
+      first_published_at: '2026-12-10T10:42:00+00:00',
+      details: { body: '<p>Story body from the page.</p>', attachments: [] },
+    })
+  ) as unknown as typeof fetch;
+  const units = await fetchUnits(doc);
+  expect(units).toHaveLength(1);
+  expect(units[0].published).toBe('2026-12-10');
+  expect(units[0].updatedAt).toBe(doc.updatedAt);
+
+  global.fetch = jest.fn(async () =>
+    jsonResponse({
+      first_published_at: 'not a date',
+      details: { body: '<p>Story body from the page.</p>', attachments: [] },
+    })
+  ) as unknown as typeof fetch;
+  const fallback = await fetchUnits(doc);
+  expect(fallback[0].published).toBe('2026-12-20');
+  expect(fallback[0].updatedAt).toBe(doc.updatedAt);
+});
+
+test('test_f9_old_rules_recorded_for_every_group_of_a_start_date', () => {
+  const hc791 = splitFixture('hc791', '2026-12-10');
+  expect(hc791).toHaveLength(9);
+  for (const unit of hc791) {
+    expect(unit.oldRules).toEqual({
+      '2027-01-01': 'certificate',
+      '2027-01-27': 'application',
+    });
+  }
+  expect(hc791[0].oldRules).not.toHaveProperty('2027-01-04');
+  expect(hc791[0].oldRules).not.toHaveProperty('2026-12-31');
+
+  const hc1691 = splitFixture('hc1691', '2026-03-05');
+  expect(hc1691[0].oldRules).toBeUndefined();
+  expect('oldRules' in hc1691[0]).toBe(false);
+
+  const hc1333 = splitFixture('hc1333', '2025-10-14');
+  expect(hc1333[0].oldRules).toEqual({ '2026-01-08': 'application' });
+
+  const hc1491 = splitFixture('hc1491', '2025-12-09');
+  expect(hc1491[0].oldRules).toBeUndefined();
+  expect('oldRules' in hc1491[0]).toBe(false);
+});
+
+test('a Statement of Changes keeps the day it was laid, not the day it reached GOV.UK', async () => {
+  const file = path.resolve(process.cwd(), 'services/news/fixtures/hc1691.json');
+  const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const page = `https://www.gov.uk${fixture.page.base_path}`;
+  global.fetch = jest.fn(async (input: unknown) => {
+    const url = String(input);
+    if (url.endsWith(fixture.page.base_path)) {
+      return jsonResponse({
+        first_published_at: '2026-03-06T09:00:00+00:00',
+        details: {
+          body: '<p>Statement of changes.</p>',
+          attachments: [
+            { url: `${fixture.page.base_path}/explanatory-memorandum-accessible`, title: 'Explanatory memorandum (accessible)' },
+            { url: `${fixture.page.base_path}/statement-accessible`, title: 'Statement of changes (accessible)' },
+          ],
+        },
+      });
+    }
+    const part = url.includes('memorandum') ? fixture.memorandum : fixture.statement;
+    return jsonResponse({ details: { body: part.body } });
+  }) as unknown as typeof fetch;
+  const units = await fetchUnits({
+    url: page,
+    title: fixture.page.title,
+    description: fixture.page.description,
+    kind: 'rules',
+    published: '2026-03-05',
+    updatedAt: fixture.page.public_updated_at,
+  });
+  expect(units.length).toBeGreaterThan(5);
+  for (const unit of units) expect(unit.published).toBe('2026-03-05');
+});

@@ -72,6 +72,7 @@ export interface AskRequest {
   user: string;
   schema: object;
   effort: 'low' | 'medium';
+  timeoutMs?: number;
 }
 
 const ANTHROPIC_TIMEOUT_MS = 90_000;
@@ -190,7 +191,7 @@ function mapAnthropicError(err: unknown): ModelError {
 async function askAnthropic(model: ModelId, request: AskRequest): Promise<unknown | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new ModelError('fatal', 'fatal: missing API key');
-  const client = new Anthropic({ apiKey, maxRetries: 0, timeout: ANTHROPIC_TIMEOUT_MS });
+  const client = new Anthropic({ apiKey, maxRetries: 0, timeout: request.timeoutMs ?? ANTHROPIC_TIMEOUT_MS });
   let response: { stop_reason?: string; content?: unknown } | null;
   try {
     response = (await client.messages.create({
@@ -412,7 +413,7 @@ async function askCloudflare(
     url: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`,
     provider: 'cloudflare',
     apiKey: token,
-    timeoutMs: CLOUDFLARE_TIMEOUT_MS,
+    timeoutMs: request.timeoutMs ?? CLOUDFLARE_TIMEOUT_MS,
     body: {
       model,
       messages: [
@@ -441,7 +442,7 @@ async function askOpenRouter(model: ModelId, request: AskRequest): Promise<unkno
     url: 'https://openrouter.ai/api/v1/chat/completions',
     provider: 'openrouter',
     apiKey,
-    timeoutMs: OPENROUTER_TIMEOUT_MS,
+    timeoutMs: request.timeoutMs ?? OPENROUTER_TIMEOUT_MS,
     body: {
       model,
       messages: [
