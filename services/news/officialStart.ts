@@ -80,22 +80,28 @@ function splitClauses(sentence: string): string[] {
     .filter(Boolean);
 }
 
+// Words too common in these documents to link a date to a change on their own.
+const COMMON_WORDS = new Set(['skill', 'worke', 'work', 'stude', 'tempo', 'immig']);
+
+// Short forms count too ("11A", "HPI" for High Potential Individual), and only the
+// first five letters are compared, so that "Deletion" meets "delete".
 function words(text: string): Set<string> {
-  const tokens = text.toLowerCase().match(/[a-z]+/g) || [];
   const result = new Set<string>();
-  for (const token of tokens) {
-    if (token.length < 4 || IGNORED_WORDS.has(token)) continue;
-    result.add(token);
+  const add = (token: string) => {
+    const lower = token.toLowerCase();
+    if (lower.length < 3 || /^\d+$/.test(lower) || IGNORED_WORDS.has(lower)) return;
+    if (/^[a-z]{3}$/.test(lower) && token !== token.toUpperCase()) return;
+    result.add(lower.slice(0, 5));
+  };
+  (text.match(/[A-Za-z0-9]+/g) || []).forEach(add);
+  for (const name of text.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){2,}/g) || []) {
+    add(name.split(/\s+/).map(word => word[0]).join(''));
   }
   return result;
 }
 
-function sharedCount(left: Set<string>, right: Set<string>): number {
-  let count = 0;
-  for (const word of left) {
-    if (right.has(word)) count += 1;
-  }
-  return count;
+function sharedWords(left: Set<string>, right: Set<string>): string[] {
+  return [...left].filter(word => right.has(word));
 }
 
 function fromRules(unit: ChangeUnit): CardDate | null {
@@ -112,7 +118,11 @@ function fromRules(unit: ChangeUnit): CardDate | null {
     };
   }
 
+  // A group of small changes has several start dates, so it never gets a single one.
+  if (unit.minor) return null;
+
   const headingWords = words(unit.heading);
+  let maybeOtherDate = false;
   let best: { date: string; quote: string; score: number } | null = null;
   let allOther: { date: string; quote: string } | null = null;
 
@@ -121,7 +131,9 @@ function fromRules(unit: ChangeUnit): CardDate | null {
       if (/various\s+dates/i.test(clause)) continue;
       const dates = fullDates(clause);
       if (dates.length === 0) continue;
-      const score = sharedCount(headingWords, words(clause));
+      const shared = sharedWords(headingWords, words(clause));
+      const score = shared.length;
+      if (score === 1 && !COMMON_WORDS.has(shared[0])) maybeOtherDate = true;
       if (score >= 2 && (best === null || score > best.score)) {
         best = { date: dates[0], quote: sentence, score };
       }
@@ -135,7 +147,8 @@ function fromRules(unit: ChangeUnit): CardDate | null {
     }
   }
 
-  const chosen = best ?? allOther;
+  // One shared word is not proof, but it is a reason not to trust "All other changes".
+  const chosen = best ?? (maybeOtherDate ? null : allOther);
   if (!chosen) return null;
   return {
     date: chosen.date,

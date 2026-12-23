@@ -145,3 +145,17 @@ test('test_2_news_from_today_only_in_first_two_paragraphs', () => {
   ];
   expect(officialStart(todayNewsUnit(paragraphs.join('\n\n')))).toBeNull();
 });
+
+test('test_3_a_doubtful_date_is_left_out_not_guessed', () => {
+  const december = fixtureUnits('hc791', '2026-12-10');
+  // The memorandum gives Part 11A its own date, 31 December, not the "all other changes" date.
+  expect(officialStart(unitWithHeading(december, /Part 11A/))).toMatchObject({ date: '2026-12-31' });
+  expect(officialStart(unitWithHeading(december, /^Other minor changes/))).toBeNull();
+  // Only some EU Settlement Scheme changes start on 9 December, so no single date is given.
+  const september = fixtureUnits('hc584', '2026-09-03');
+  expect(officialStart(unitWithHeading(september, /EUSS/))).toBeNull();
+  // "appendix HPI" has its own date, so the general date of 11 November must not be used.
+  const october = fixtureUnits('hc1333', '2025-10-14');
+  expect(officialStart(unitWithHeading(october, /High Potential Individual/))).toBeNull();
+  expect(officialStart(unitWithHeading(october, /Innovator Founder/))).toMatchObject({ date: '2025-11-25' });
+});
