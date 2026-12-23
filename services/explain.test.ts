@@ -605,3 +605,17 @@ test('explain_document_uses_only_end_turn_text_blocks', async () => {
   expect(result?.whatChanges).toHaveLength(1);
   await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
 });
+
+test('test_2_number_words_and_digits_match_and_wrong_words_drop', () => {
+  const source = 'The qualifying period will increase from five to ten years for this route.';
+  const point = (text: string) => ({ text, quote: source });
+  const result = verifyExplanation(
+    {
+      what_changes: [point('The wait goes from 5 to 10 years.'), point('The wait goes from five to twelve years.')],
+      who_is_affected: [],
+      start_dates: [],
+    },
+    source
+  );
+  expect(result?.whatChanges.map(p => p.text)).toEqual(['The wait goes from 5 to 10 years.']);
+});

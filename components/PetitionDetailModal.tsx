@@ -139,7 +139,7 @@ export const PetitionDetailModal: FC<PetitionDetailModalProps> = ({ petition, on
                 <div className="relative pl-6">
                   <div className="absolute left-[-4px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-slate-300 bg-slate-300 dark:border-slate-600 dark:bg-slate-600"></div>
                   <span className="text-xs font-bold text-slate-400 dark:text-slate-500 block mb-0.5">Opened</span>
-                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300 leading-snug">Live on the UK Parliament petitions site</p>
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300 leading-snug">On the UK Parliament petitions site</p>
                 </div>
 
                 <div className="relative pl-6">

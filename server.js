@@ -16,6 +16,7 @@ import * as companiesHouse from './services/companiesHouse.js';
 import * as alerts from './services/alerts.js';
 import * as newsWithExplanations from './services/newsWithExplanations.js';
 import { queryDirectory, isValidIndustryId } from './services/sponsorDirectory.js';
+import * as cache from './services/cache.js';
 
 const serverFile = fileURLToPath(import.meta.url);
 const serverDir = path.dirname(serverFile);
@@ -42,11 +43,46 @@ app.use((req, res, next) => {
 
 // ─── API routes ───────────────────────────────────────────────────────────────
 
-app.get('/api/health', (_req, res) => {
-  res.json({
-    status: 'ok',
-    env: NODE_ENV,
+const LAST_SUCCESS_KEY = 'health:last-success:v1';
+const HEALTH_REQUIRED_STEPS = ['refreshPetitions', 'refreshSponsorRegister', 'refreshAllHistoryBuckets'];
+const HEALTH_STALE_AFTER_MS = 48 * 60 * 60 * 1000;
+
+function toLastSuccess(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result = {};
+  for (const [step, iso] of Object.entries(raw)) {
+    if (typeof iso === 'string') result[step] = iso;
+  }
+  return result;
+}
+
+app.get('/api/health', async (_req, res) => {
+  let lastSuccess = {};
+  let redisError = false;
+  try {
+    lastSuccess = toLastSuccess(await cache.getFresh(LAST_SUCCESS_KEY));
+  } catch (err) {
+    console.error('[Health] Failed to read last success:', err);
+    redisError = true;
+    lastSuccess = {};
+  }
+
+  const now = Date.now();
+  const stale = HEALTH_REQUIRED_STEPS.filter(step => {
+    const iso = lastSuccess[step];
+    if (!iso) return true;
+    const time = Date.parse(iso);
+    return !Number.isFinite(time) || now - time > HEALTH_STALE_AFTER_MS;
+  });
+  const status = redisError ? 'unknown' : stale.length === 0 ? 'ok' : 'stale';
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    status,
     ts: new Date().toISOString(),
+    env: NODE_ENV,
+    lastSuccess,
+    stale,
   });
 });
 

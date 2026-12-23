@@ -61,7 +61,7 @@ export const NewsDashboard: React.FC = () => {
                 How can I follow immigration petitions in the UK?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                The Petitions tab shows live signature counts for immigration
+                The Petitions tab shows signature counts for immigration
                 petitions before UK Parliament, and how close each one is to being
                 considered for a debate.
               </p>

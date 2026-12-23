@@ -2,6 +2,9 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { timingSafeEqual } from 'crypto';
 import { refreshPetitions, refreshSponsorRegister, refreshAllHistoryBuckets } from '../../services/aiService.js';
 import { runExplanations } from '../../services/explainNews.js';
+import * as cache from '../../services/cache.js';
+
+const LAST_SUCCESS_KEY = 'health:last-success:v1';
 
 if (!process.env.CRON_SECRET) {
   console.warn('[Cron] CRON_SECRET is not set, so /api/cron/refresh will reject all requests until it is configured.');
@@ -30,12 +33,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   ];
   const results = await Promise.allSettled(tasks.map(([, refresh]) => refresh()));
   const failed: string[] = [];
+  const succeeded: Record<string, string> = {};
   results.forEach((result, i) => {
+    const step = tasks[i][0];
     if (result.status === 'rejected') {
-      failed.push(tasks[i][0]);
-      console.error(`[Cron] ${tasks[i][0]} failed:`, result.reason);
+      failed.push(step);
+      console.error(`[Cron] ${step} failed:`, result.reason);
+      return;
     }
+    if (step === 'explainNews') {
+      const value = result.value as { skipped?: unknown } | null | undefined;
+      if (value && typeof value === 'object' && value.skipped) return;
+    }
+    succeeded[step] = new Date().toISOString();
   });
+
+  if (Object.keys(succeeded).length > 0) {
+    try {
+      const stored = await cache.getFresh(LAST_SUCCESS_KEY);
+      let existing: Record<string, string> = {};
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        for (const [step, iso] of Object.entries(stored)) {
+          if (typeof iso === 'string') existing[step] = iso;
+        }
+      }
+      await cache.set(LAST_SUCCESS_KEY, { ...existing, ...succeeded });
+    } catch (err) {
+      console.error('[Cron] Failed to record last success:', err);
+    }
+  }
+
   if (failed.length > 0) {
     return res.status(500).json({ ok: false, failed });
   }

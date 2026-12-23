@@ -35,7 +35,7 @@ const FAQ_SCHEMA = {
       name: 'How can I follow immigration petitions in the UK?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'The Petitions tab shows live signature counts for immigration petitions before UK Parliament, and how close each one is to being considered for a debate.',
+        text: 'The Petitions tab shows signature counts for immigration petitions before UK Parliament, and how close each one is to being considered for a debate.',
       },
     },
   ],

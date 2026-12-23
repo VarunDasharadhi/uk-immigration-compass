@@ -399,33 +399,36 @@ const PETITION_MAX_PAGES = 2;
 // progressively, so breadth costs the UI nothing.
 const MAX_STORED_PETITIONS = 100;
 
-async function fetchPetitionsPage(url: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; next: string | null }> {
+async function fetchPetitionsPage(url: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; next: string | null; ok: boolean }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15_000);
   try {
     const resp = await fetch(url, { signal: ctrl.signal });
-    if (!resp.ok) return { items: [], next: null };
+    if (!resp.ok) return { items: [], next: null, ok: false };
     const json = await resp.json() as { data?: { id: number; attributes: ParliamentPetitionAttributes }[]; links?: { next?: string | null } };
     return {
       items: (json.data || []).map(p => ({ id: p.id, attrs: p.attributes })),
       next: json.links?.next || null,
+      ok: true,
     };
   } catch {
-    return { items: [], next: null };
+    return { items: [], next: null, ok: false };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchPetitionsForTerm(term: string): Promise<{ id: number; attrs: ParliamentPetitionAttributes }[]> {
+async function fetchPetitionsForTerm(term: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; succeeded: boolean }> {
   const all: { id: number; attrs: ParliamentPetitionAttributes }[] = [];
+  let succeeded = false;
   let url: string | null = `https://petition.parliament.uk/petitions.json?state=open&q=${encodeURIComponent(term)}`;
   for (let page = 0; url && page < PETITION_MAX_PAGES; page++) {
-    const { items, next } = await fetchPetitionsPage(url);
+    const { items, next, ok } = await fetchPetitionsPage(url);
+    if (ok) succeeded = true;
     all.push(...items);
     url = next;
   }
-  return all;
+  return { items: all, succeeded };
 }
 
 function petitionStatus(attrs: ParliamentPetitionAttributes): string {
@@ -455,8 +458,11 @@ export async function refreshPetitions(): Promise<PetitionsResult> {
   // Terms are independent searches; fetching them concurrently keeps the
   // nightly cron's worst case at one page-timeout deep instead of five.
   const resultsPerTerm = await Promise.all(PETITION_SEARCH_TERMS.map(fetchPetitionsForTerm));
-  for (const results of resultsPerTerm) {
-    for (const { id, attrs } of results) {
+  if (!resultsPerTerm.some(results => results.succeeded)) {
+    throw new Error('Parliament petitions request failed');
+  }
+  for (const { items } of resultsPerTerm) {
+    for (const { id, attrs } of items) {
       if (!PETITION_TITLE_RELEVANCE.test(attrs.action)) continue;
       if (!byId.has(id)) byId.set(id, attrs);
     }

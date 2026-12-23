@@ -588,7 +588,7 @@ const MainApp: FC = () => {
     [Tab.PETITIONS]: {
       title: 'Track UK Immigration Petitions',
       description:
-        'Follow immigration petitions before the UK Parliament, with live signature counts and progress toward a Commons debate.',
+        'Follow immigration petitions before the UK Parliament, with signature counts and progress toward a Commons debate.',
     },
     [Tab.SIMPLIFIER]: {
       title: 'Immigration Jargon Buster',

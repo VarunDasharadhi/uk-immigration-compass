@@ -100,7 +100,7 @@ export async function getFresh(key: string): Promise<any | undefined> {
     return parsed.data;
   } catch (err) {
     console.error('[Cache] Redis getFresh failed:', err);
-    return store.get(key)?.data;
+    throw err;
   }
 }
 

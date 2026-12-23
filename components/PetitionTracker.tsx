@@ -12,6 +12,37 @@ import { cacheGet, cacheSet, cacheHas } from '../utils/cache';
 // stays reachable without loading anything upfront.
 const PETITIONS_PAGE_SIZE = 12;
 
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function parseCountDate(date: unknown): { display: string; ms: number } | null {
+  if (typeof date !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month - 1, day);
+  const parsed = new Date(ms);
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { display: `${day} ${MONTH_NAMES[month - 1]} ${year}`, ms };
+}
+
+function isMoreThanTwoDaysOld(ms: number): boolean {
+  const now = new Date();
+  const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.floor((todayMs - ms) / 86400000) > 2;
+}
+
 export const PetitionTracker: React.FC = () => {
   const [data, setData] = useState<PetitionsResult | null>(() => cacheGet<PetitionsResult>('petitions') ?? null);
   const [selected, setSelected] = useState<PetitionItem | null>(null);
@@ -39,6 +70,10 @@ export const PetitionTracker: React.FC = () => {
   }, []);
 
   const petitions = data?.petitions || [];
+  const signatureHistory = data?.signatureHistory || [];
+  const lastSnapshot = signatureHistory[signatureHistory.length - 1];
+  const countDate = parseCountDate(lastSnapshot?.date);
+  const countsAreOld = countDate ? isMoreThanTwoDaysOld(countDate.ms) : false;
   const visiblePetitions = petitions.slice(0, visibleCount);
   const totalSignatures = petitions.reduce((sum, p) => sum + (typeof p.signatures === 'number' ? p.signatures : 0), 0);
 
@@ -75,7 +110,7 @@ export const PetitionTracker: React.FC = () => {
         badge={
           <>
             <ScrollText className="w-3.5 h-3.5" />
-            Parliament Live
+            Parliament
           </>
         }
       />
@@ -91,7 +126,7 @@ export const PetitionTracker: React.FC = () => {
                 </div>
                 <div>
                     <h3 className="font-bold text-slate-800 dark:text-slate-100">The Road to a Commons Debate</h3>
-                    <p className="text-xs text-slate-400 dark:text-slate-500">Live from UK Parliament: every petition's journey, checkpoint by checkpoint</p>
+                    <p className="text-xs text-slate-400 dark:text-slate-500">UK Parliament: every petition's journey, checkpoint by checkpoint</p>
                 </div>
             </div>
             <div className="text-right flex-shrink-0">
@@ -198,7 +233,7 @@ export const PetitionTracker: React.FC = () => {
             </div>
           ) : (
             <div className="h-24 flex items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-              {loading ? 'Loading live petition data…' : 'No petition data available.'}
+              {loading ? 'Loading petition data…' : 'No petition data available.'}
             </div>
           )}
         </div>
@@ -213,6 +248,16 @@ export const PetitionTracker: React.FC = () => {
             {error}
           </div>
         )}
+        <div className="text-sm text-slate-600 dark:text-slate-400 space-y-1">
+          {countDate ? (
+            <>
+              <p>Signature counts as of {countDate.display}</p>
+              {countsAreOld && <p>These counts are more than two days old.</p>}
+            </>
+          ) : (
+            <p>We cannot say when these counts were taken.</p>
+          )}
+        </div>
         <div className="flex items-center justify-between mb-4">
              <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <span className="relative flex h-3 w-3">
