@@ -64,6 +64,7 @@ export interface StoredCard {
   dates: CardDate[];
   sources: CardSource[]; // oldest first
   officialText: string; // shown when there are no checked points
+  needsWriting?: boolean; // true while a newer official page is not in the text yet
   writer: string | null; // model id, null when only official text is shown
   createdAt: string;
   updatedAt: string;
@@ -80,5 +81,11 @@ export interface UnitState {
   state: 'done' | 'official-only' | 'held';
   cardId: string | null;
   attempts: number;
-  unit: ChangeUnit;
+  textHash: string; // to notice when GOV.UK changes the words
+}
+
+// The official wording can be read again from GOV.UK, so only the results are kept.
+export interface NewsState {
+  units: Record<string, UnitState>; // by unit key
+  docs: Record<string, string>; // doc url to the updatedAt that was fully worked through
 }
