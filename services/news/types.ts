@@ -42,6 +42,7 @@ export interface CardDate {
   event: string;
   kind: 'starts' | 'ends' | 'other';
   quote: string;
+  unitKey?: string; // source unit this date belongs to
 }
 
 export interface CardSource {
