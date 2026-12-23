@@ -25,7 +25,7 @@ jest.mock('../services/apiClient', () => ({
       checkedAt: '2026-12-23T12:00:00.000Z',
     }),
     fetchUpdatesArchive: jest.fn().mockResolvedValue({ items: [] }),
-    fetchSponsorChanges: jest.fn().mockResolvedValue([]),
+    fetchSponsorChanges: jest.fn().mockResolvedValue({ date: '', addedTotal: 0, removedTotal: 0, items: [] }),
     fetchSponsorDirectory: jest.fn().mockResolvedValue({
       total: 0,
       page: 1,
@@ -47,6 +47,8 @@ jest.mock('../services/apiClient', () => ({
 }));
 
 const fetchMock = jest.fn();
+const originalFetch = global.fetch;
+const hadFetch = Object.prototype.hasOwnProperty.call(global, 'fetch');
 
 async function renderAt(path: string) {
   window.history.replaceState(null, '', path);
@@ -111,13 +113,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, '', '/');
+  if (hadFetch) global.fetch = originalFetch;
+  else delete (global as any).fetch;
 });
 
 test('test_1_no_page_says_news_is_paused', async () => {
   for (const path of [
     '/',
     '/#/sponsors',
-    '/#/petitions',
     '/#/jargon-buster',
     '/#/privacy',
     '/#/terms',

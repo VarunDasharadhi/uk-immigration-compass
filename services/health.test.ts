@@ -94,7 +94,7 @@ test('test_5_all_parliament_requests_failing_does_not_overwrite_stored_list', as
     sources: [],
     signatureHistory: [{ date: '2026-12-20', total: 123 }],
   };
-  const store = new Map<string, any>([['petitions:v3', oldResult]]);
+  const store = new Map<string, any>([['petitions:v4', oldResult]]);
   const cache = {
     get: jest.fn(async (key: string) => store.get(key)),
     set: jest.fn(async (key: string, data: any) => { store.set(key, data); }),
@@ -112,7 +112,7 @@ test('test_5_all_parliament_requests_failing_does_not_overwrite_stored_list', as
 
   await expect(refreshPetitions()).rejects.toThrow('Parliament petitions request failed');
   expect(cache.set).not.toHaveBeenCalled();
-  expect(store.get('petitions:v3')).toBe(oldResult);
+  expect(store.get('petitions:v4')).toBe(oldResult);
   const served = await getPetitions();
   expect(served.signatureHistory[0].date).toBe('2026-12-20');
   expect(served.petitions[0].id).toBe('pet-old');
@@ -459,7 +459,7 @@ test('test_11_petitions_fails_on_any_first_page_error_or_empty_final_list', asyn
     sources: [],
     signatureHistory: [{ date: '2026-12-20', total: 123 }],
   };
-  const store = new Map<string, any>([['petitions:v3', oldResult]]);
+  const store = new Map<string, any>([['petitions:v4', oldResult]]);
   const cache = {
     get: jest.fn(async (key: string) => store.get(key)),
     getFresh: jest.fn(async (key: string) => store.get(key)),
@@ -499,7 +499,7 @@ test('test_11_petitions_fails_on_any_first_page_error_or_empty_final_list', asyn
   const { refreshPetitions, getPetitions } = await import('./aiService.js');
   await expect(refreshPetitions()).rejects.toThrow();
   expect(cache.set).not.toHaveBeenCalled();
-  expect(store.get('petitions:v3')).toBe(oldResult);
+  expect(store.get('petitions:v4')).toBe(oldResult);
   expect(await getPetitions()).toBe(oldResult);
 
   global.fetch = jest.fn(async () => ({
@@ -512,5 +512,5 @@ test('test_11_petitions_fails_on_any_first_page_error_or_empty_final_list', asyn
 
   await expect(refreshPetitions()).rejects.toThrow();
   expect(cache.set).not.toHaveBeenCalled();
-  expect(store.get('petitions:v3')).toBe(oldResult);
+  expect(store.get('petitions:v4')).toBe(oldResult);
 });

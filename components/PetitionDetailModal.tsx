@@ -33,11 +33,18 @@ export const PetitionDetailModal: FC<PetitionDetailModalProps> = ({ petition, on
     };
   }, [onClose]);
 
-  const nextStep = hit100k
-    ? 'The Petitions Committee will consider this petition for a debate in Parliament. Timing is decided by the Backbench Business Committee.'
-    : hit10k
-      ? `The government has responded. Another ${(100000 - sig).toLocaleString()} signatures would see it considered for a Commons debate.`
-      : `${(10000 - sig).toLocaleString()} more signatures will force a government response.`;
+  const toDebate = `Another ${(100000 - sig).toLocaleString()} signatures would see it considered for a Commons debate.`;
+  const nextStep = petition.status === 'Debated in Parliament'
+    ? "Parliament has debated this petition. You can read what was said on Parliament's site."
+    : petition.status === 'Debate Scheduled'
+      ? "The Petitions Committee has scheduled a debate on this petition. You can find the date on Parliament's site."
+      : hit100k
+        ? 'The Petitions Committee will consider this petition for a debate in Parliament. The Committee decides the timing.'
+        : petition.status === 'Government Responded'
+          ? `The government has responded. ${toDebate}`
+          : hit10k
+            ? `The government has not responded yet. ${toDebate}`
+            : `${(10000 - sig).toLocaleString()} more signatures will get a government response.`;
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">

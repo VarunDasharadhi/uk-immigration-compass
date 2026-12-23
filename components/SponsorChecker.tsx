@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { pageview, track } from '@vercel/analytics';
 import { apiClient } from '../services/apiClient';
-import { SponsorCheckResult, SponsorChangeItem } from '../types';
+import { SponsorCheckResult, SponsorMovements } from '../types';
 import { Search, Building2, AlertTriangle, CheckCircle, XCircle, ShieldAlert, Loader2, RefreshCcw, AlertCircle, Clock, ChevronRight, ExternalLink, ListFilter, ArrowLeft } from 'lucide-react';
 import { Reveal } from './Reveal';
 import { PageHero } from './PageHero';
@@ -11,6 +11,13 @@ import { cacheGet, cacheSet, cacheHas } from '../utils/cache';
 import { buildCompanyDetailsLinks, buildOpenRolesLinks } from '../utils/companyLinks';
 import { CompanyLookupResult } from '../types';
 import { SponsorDirectory } from './SponsorDirectory';
+
+function formatMovementDate(date: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return date;
+  const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
 
 export const SponsorChecker: React.FC = () => {
   // The view lives in the URL hash (#/sponsors/browse) so a refresh keeps it.
@@ -45,7 +52,7 @@ export const SponsorChecker: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<SponsorCheckResult | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [changes, setChanges] = useState<SponsorChangeItem[]>(() => cacheGet<SponsorChangeItem[]>('sponsors:changes') ?? []);
+  const [movements, setMovements] = useState<SponsorMovements | null>(() => cacheGet<SponsorMovements>('sponsors:changes') ?? null);
   const [changesLoading, setChangesLoading] = useState(() => !cacheHas('sponsors:changes'));
   const [companyLookup, setCompanyLookup] = useState<CompanyLookupResult | null>(null);
   const [companyLookupLoading, setCompanyLookupLoading] = useState(false);
@@ -57,15 +64,15 @@ export const SponsorChecker: React.FC = () => {
     // Browse Sponsors renders instantly instead of waiting on a fetch.
     prefetchSponsorDirectory();
     if (cacheHas('sponsors:changes')) {
-      setChanges(cacheGet<SponsorChangeItem[]>('sponsors:changes') ?? []);
+      setMovements(cacheGet<SponsorMovements>('sponsors:changes') ?? null);
       setChangesLoading(false);
       return;
     }
     const loadChanges = async () => {
       try {
-        const items = await apiClient.fetchSponsorChanges();
-        cacheSet('sponsors:changes', items);
-        setChanges(items);
+        const data = await apiClient.fetchSponsorChanges();
+        cacheSet('sponsors:changes', data);
+        setMovements(data);
       } catch (err) {
         console.error('Error loading sponsor changes:', err);
       } finally {
@@ -156,8 +163,8 @@ export const SponsorChecker: React.FC = () => {
     <div>
       <PageHero
         icon={Building2}
-        title="Sponsor Checker"
-        description="Check whether an employer holds a valid UK sponsor licence and browse the official register of licensed sponsors."
+        title="Sponsor Checker & Updates"
+        description="Check whether an employer holds a valid UK sponsor licence, and keep up with the latest register changes."
         art={<SponsorsArt />}
       >
       {/* Check / Browse toggle */}
@@ -485,8 +492,9 @@ export const SponsorChecker: React.FC = () => {
               Recently Added &amp; Removed
             </h3>
             <p className="text-xs text-slate-400 mb-6 leading-relaxed border-b border-slate-800 pb-4">
-              The newest companies on the official sponsor register, and the ones
-              that just lost their licence.
+              {movements && movements.date
+                ? `On ${formatMovementDate(movements.date)}: ${movements.addedTotal.toLocaleString('en-GB')} added and ${movements.removedTotal.toLocaleString('en-GB')} removed from the sponsor register. A selection is shown.`
+                : 'The latest companies added to and removed from the official sponsor register.'}
             </p>
 
             <div className="space-y-4 max-h-[500px] overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent hover:scrollbar-thumb-slate-500 transition-colors">
@@ -497,8 +505,8 @@ export const SponsorChecker: React.FC = () => {
                     <div className="h-10 bg-slate-800 rounded w-full"></div>
                   </div>
                 ))
-              ) : changes.length > 0 ? (
-                changes.map((item, idx) => (
+              ) : (movements?.items ?? []).length > 0 ? (
+                (movements?.items ?? []).map((item, idx) => (
                   <button
                     key={`${item.company}-${idx}`}
                     type="button"

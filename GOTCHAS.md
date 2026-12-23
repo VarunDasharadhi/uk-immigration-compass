@@ -36,3 +36,4 @@ rediscovered the hard way; you only pay for the detail when it is actually relev
   `utils/companyLinks.ts` for the pattern).
 - Free-text event, effective, expiry or policy dates must never drive sitemap `lastmod`; use a
   build-bounded `createdAt` or a genuinely later `updatedAt`, with build time as the fallback.
+- The sponsor history tracker buckets by the first two letters or digits, and a 404 bucket means empty (cache ''), not missing.
