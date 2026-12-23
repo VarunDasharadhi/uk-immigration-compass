@@ -1,7 +1,7 @@
 import { setPageMeta } from './seo';
 
 const ARCHIVE_DESCRIPTION =
-  'Search every UK immigration update from the past year: Home Office rule changes, visa news and parliamentary activity, organised by category.';
+  'Search UK immigration updates from the past year: Home Office rule changes and visa news from GOV.UK, organised by category.';
 
 describe('setPageMeta', () => {
   beforeEach(() => {

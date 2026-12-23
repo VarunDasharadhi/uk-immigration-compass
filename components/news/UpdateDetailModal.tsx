@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { NewsItem, GroundingChunk } from '../../types';
 import { StatusBadge, parseTimeline, getPrimaryLink } from './newsShared';
+import { isOfficialUrl } from '../../utils/newsParsing';
 import {
   ExternalLink, Clock, Activity, GitCommitVertical, X,
 } from 'lucide-react';
@@ -19,6 +20,9 @@ interface UpdateDetailModalProps {
 export const UpdateDetailModal: React.FC<UpdateDetailModalProps> = ({ item, officialSources, onClose }) => {
   const timelineEvents = parseTimeline(item.timeline);
   const primary = getPrimaryLink(item, officialSources);
+  const extraOfficialSources = (item.officialSources ?? []).filter(
+    source => source.url !== primary.url && isOfficialUrl(source.url)
+  );
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
@@ -92,6 +96,26 @@ export const UpdateDetailModal: React.FC<UpdateDetailModalProps> = ({ item, offi
                   <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
                     Direct link to official GOV.UK content.
                   </p>
+                  {item.aiWritten && (
+                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
+                      Written by AI from the official page and can be wrong. Check the original before you act.
+                    </p>
+                  )}
+                  {item.officialSources && item.officialSources.length > 1 && extraOfficialSources.length > 0 && (
+                    <div className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center space-y-1">
+                      {extraOfficialSources.map(source => (
+                        <a
+                          key={source.url}
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-400 underline"
+                        >
+                          {source.title}
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

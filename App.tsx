@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, FC } from 'react';
 import { createPortal } from 'react-dom';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, useNavigate } from 'react-router-dom';
 import { Analytics, track } from '@vercel/analytics/react';
 import {
   Newspaper,
@@ -49,8 +49,8 @@ const NAV_ITEMS: NavItemConfig[] = [
   {
     tab: Tab.NEWS,
     icon: Newspaper,
-    label: 'News',
-    ariaLabel: 'View official immigration news',
+    label: 'News & Updates',
+    ariaLabel: 'View latest immigration news and updates',
   },
   {
     tab: Tab.SPONSORS,
@@ -230,12 +230,11 @@ const Header: FC<HeaderProps> = ({ activeTab, onTabChange }) => {
   );
 };
 
-const HeroSection: FC = () => {
-  const scrollToFeed = () => {
-    const feed = document.getElementById('feed-start');
-    feed?.scrollIntoView?.({ behavior: 'smooth' });
-  };
+interface HeroSectionProps {
+  onExploreClick: () => void;
+}
 
+const HeroSection: FC<HeroSectionProps> = ({ onExploreClick }) => {
   return (
     <section
       className="relative overflow-hidden bg-slate-900 dark:bg-slate-950 pb-20 z-[1]"
@@ -252,7 +251,11 @@ const HeroSection: FC = () => {
         <Reveal className="max-w-4xl">
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-bold tracking-wider mb-8 backdrop-blur-sm">
-            OFFICIAL SOURCES
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
+            </span>
+            DAILY GOV.UK TRACKER
           </div>
 
           {/* Heading */}
@@ -265,16 +268,18 @@ const HeroSection: FC = () => {
 
           {/* Description */}
           <p className="text-xl md:text-2xl text-slate-300 mb-10 leading-relaxed max-w-3xl font-light">
-            Read the latest Immigration Rules changes from GOV.UK, check whether an employer holds a sponsor licence and follow immigration petitions.
+            We check GOV.UK every day for visa rule changes, Home Office
+            announcements and ministers' statements. Then we put the legal jargon
+            into plain English, so you know where you stand.
           </p>
 
           {/* CTA Button */}
           <button
-            onClick={scrollToFeed}
+            onClick={onExploreClick}
             className="group bg-blue-700 hover:bg-blue-600 text-white pl-8 pr-6 py-4 rounded-xl font-semibold transition-all shadow-xl shadow-blue-500/30 hover:shadow-blue-600/30 hover:-translate-y-0.5 flex items-center gap-3"
-            aria-label="See the latest news"
+            aria-label="See the latest updates"
           >
-            See the latest news
+            See What's Changed
             <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </button>
         </Reveal>
@@ -401,8 +406,8 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
             </span>
           </div>
           <p className="text-slate-400 text-sm leading-relaxed max-w-md">
-            We believe clear information is a right. UK Immigration Compass brings
-            official government news, sponsor licence and petition data to
+            We believe clear information is a right. UK Immigration Compass takes
+            official government data and turns it into clear, simple guidance for
             applicants, students, and families, free of charge.
           </p>
           {KOFI_URL && (
@@ -425,7 +430,7 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
           </h3>
           <ul className="space-y-3 text-sm text-slate-400">
             {([
-              ['News', Tab.NEWS],
+              ['News & Updates', Tab.NEWS],
               ['Sponsor Checker', Tab.SPONSORS],
               ['Petitions', Tab.PETITIONS],
               ['Jargon Buster', Tab.SIMPLIFIER],
@@ -470,7 +475,7 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
           </h3>
           <ul className="space-y-3 text-sm text-slate-400">
             <li className="flex items-center gap-2">
-              <ArrowRight className="w-3 h-3 text-slate-600" /> News, sponsor and petition data
+              <ArrowRight className="w-3 h-3 text-slate-600" /> Refreshed daily
               from official sources
             </li>
             <li>
@@ -544,6 +549,7 @@ const MainApp: FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>(() =>
     window.location.pathname === '/' ? tabFromHash() : Tab.NEWS
   );
+  const navigate = useNavigate();
 
   // The catch-all route renders MainApp for every unknown path; those are
   // soft-404s and get their own panel + noindex rather than a fake News feed.
@@ -576,9 +582,9 @@ const MainApp: FC = () => {
   // own search topic. The index.html defaults cover the News feed.
   const pageMeta: Record<Tab, { title: string; description: string }> = {
     [Tab.NEWS]: {
-      title: 'UK Immigration News from GOV.UK',
+      title: 'Latest UK Immigration News and Rule Changes',
       description:
-        'Immigration Rules changes and official news from GOV.UK, with links to the originals.',
+        'Daily feed of UK immigration news: Home Office rule changes and visa policy updates from GOV.UK, explained in plain English.',
     },
     [Tab.SPONSORS]: {
       title: 'UK Sponsor Licence Checker',
@@ -622,6 +628,10 @@ const MainApp: FC = () => {
     return CONTENT_MAP[activeTab] || NewsDashboard;
   }, [activeTab]);
 
+  const handleExploreClick = useCallback(() => {
+    navigate('/updates/archive');
+  }, [navigate]);
+
   const handleFooterNavigate = useCallback((tab: Tab) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -663,7 +673,7 @@ const MainApp: FC = () => {
 
       {/* Hero Section (Only shows on News Tab) */}
       {activeTab === Tab.NEWS && (
-        <HeroSection />
+        <HeroSection onExploreClick={handleExploreClick} />
       )}
 
       {/* Main Content */}

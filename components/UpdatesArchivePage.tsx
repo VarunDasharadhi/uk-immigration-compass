@@ -62,7 +62,7 @@ export const UpdatesArchivePage: React.FC = () => {
   useEffect(() => {
     setPageMeta(
       'UK Immigration Updates Archive',
-      'Search every UK immigration update from the past year: Home Office rule changes, visa news and parliamentary activity, organised by category.',
+      'Search UK immigration updates from the past year: Home Office rule changes and visa news from GOV.UK, organised by category.',
       '/updates/archive'
     );
   }, []);
@@ -123,7 +123,7 @@ export const UpdatesArchivePage: React.FC = () => {
       <PageHero
         icon={Archive}
         title="Update Archive"
-        description="Every immigration update from the past year, searchable and organised by category."
+        description="Immigration updates from GOV.UK over the past year, searchable and organised by category."
         headingLevel="h1"
         art={<ArchiveArt />}
       />

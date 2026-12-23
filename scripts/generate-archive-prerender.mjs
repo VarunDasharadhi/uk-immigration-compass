@@ -10,7 +10,27 @@ export const ARCHIVE_SOURCE_URL =
 export const ARCHIVE_TITLE = 'UK Immigration Updates Archive';
 export const VISIBLE_ARCHIVE_TITLE = 'Update Archive';
 export const ARCHIVE_DESCRIPTION =
-  'Search every UK immigration update from the past year: Home Office rule changes, visa news and parliamentary activity, organised by category.';
+  'Search UK immigration updates from the past year: Home Office rule changes and visa news from GOV.UK, organised by category.';
+
+const GOV_UK_PREFIX = 'https://www.gov.uk/';
+const GOV_LINKS = [
+  {
+    href: 'https://www.gov.uk/browse/visas-immigration',
+    label: 'Visas and immigration on GOV.UK',
+  },
+  {
+    href: 'https://www.gov.uk/government/organisations/uk-visas-and-immigration',
+    label: 'UK Visas and Immigration',
+  },
+  {
+    href: 'https://www.gov.uk/guidance/immigration-rules',
+    label: 'Immigration Rules',
+  },
+  {
+    href: 'https://www.gov.uk/government/collections/immigration-rules-statement-of-changes',
+    label: 'Changes to the Immigration Rules',
+  },
+];
 
 const MAX_ARCHIVE_ITEMS = 20;
 const FETCH_TIMEOUT_MS = 8_000;
@@ -95,8 +115,23 @@ function compareArchiveItems(left, right) {
   return rightDate - leftDate || left.sourceOrder - right.sourceOrder;
 }
 
+function hasOfficialGovUkSources(value) {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      source =>
+        source &&
+        typeof source === 'object' &&
+        typeof source.url === 'string' &&
+        source.url.startsWith(GOV_UK_PREFIX)
+    )
+  );
+}
+
 function normaliseItem(rawItem, sourceOrder, buildTimestamp) {
   if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return null;
+  if (!hasOfficialGovUkSources(rawItem.officialSources)) return null;
 
   const title = cleanText(rawItem.title, 300);
   if (!title) return null;
@@ -212,6 +247,11 @@ function renderItem(item) {
 }
 
 function renderArchiveBody(items) {
+  const govLinks = GOV_LINKS.map(
+    link =>
+      `<li><a class="font-semibold text-blue-700 underline" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a></li>`
+  ).join('');
+
   const itemMarkup = items.length > 0
     ? `<section aria-labelledby="latest-updates-heading">
         <h2 id="latest-updates-heading" class="text-2xl font-bold text-slate-900">Latest updates</h2>
@@ -232,8 +272,10 @@ function renderArchiveBody(items) {
         </header>
         <div class="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <h2 class="text-2xl font-bold text-slate-900">About this archive</h2>
-          <p class="mt-3 leading-relaxed text-slate-600">This page brings together UK immigration changes from official sources. It is designed to help you find the latest Home Office rule changes, visa news and parliamentary activity in plain English, with dates and categories to make the archive easier to search.</p>
+          <p class="mt-3 leading-relaxed text-slate-600">This page brings together UK immigration changes from official sources. It is designed to help you find the latest Home Office rule changes and visa news from GOV.UK in plain English, with dates and categories to make the archive easier to search.</p>
           <p class="mt-3 leading-relaxed text-slate-600">The live archive includes search, category filters and more records. The snapshot below is refreshed when this site is built. If the archive service is temporarily unavailable, this page still gives you a clear route back to the homepage.</p>
+          <h2 class="mt-6 text-2xl font-bold text-slate-900">GOV.UK sources</h2>
+          <ul class="mt-3 space-y-2">${govLinks}</ul>
           <p class="mt-5"><a class="font-semibold text-blue-700 underline" href="/">Return to the UK Immigration Compass homepage</a></p>
         </div>
         <div class="mt-8">${itemMarkup}</div>

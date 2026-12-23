@@ -38,11 +38,14 @@ export interface NewsItem {
   sourceUrl: string;
   createdAt: string;
   updatedAt: string;
+  aiWritten?: boolean;
+  officialSources?: { title: string; url: string }[];
 }
 
 export interface UpdatesResponse {
   items: NewsItem[];
   sources: GroundingChunk[];
+  checkedAt?: string;
 }
 
 export interface PetitionItem {

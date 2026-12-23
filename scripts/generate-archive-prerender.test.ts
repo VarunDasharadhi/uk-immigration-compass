@@ -52,6 +52,15 @@ const FUTURE_EVENT_MS = Date.parse('2027-12-15T00:00:00.000Z');
 const OLDER_EVENT_MS = Date.parse('2026-09-19T12:00:00.000Z');
 const FUTURE_METADATA_EVENT_MS = Date.parse('2026-09-18T12:00:00.000Z');
 
+const ARCHIVE_DESCRIPTION =
+  'Search UK immigration updates from the past year: Home Office rule changes and visa news from GOV.UK, organised by category.';
+const GOV_LINKS = [
+  ['https://www.gov.uk/browse/visas-immigration', 'Visas and immigration on GOV.UK'],
+  ['https://www.gov.uk/government/organisations/uk-visas-and-immigration', 'UK Visas and Immigration'],
+  ['https://www.gov.uk/guidance/immigration-rules', 'Immigration Rules'],
+  ['https://www.gov.uk/government/collections/immigration-rules-statement-of-changes', 'Changes to the Immigration Rules'],
+];
+
 const FIXTURE_ITEMS = [
   {
     id: 'future-event',
@@ -62,6 +71,7 @@ const FIXTURE_ITEMS = [
     category: 'Work',
     summary: 'Summary </script><script>alert("summary")</script> & more',
     sourceUrl: 'javascript:alert(1)',
+    officialSources: [{ title: 'GOV.UK', url: 'https://www.gov.uk/future-event' }],
     createdAt: '2026-09-23T12:00:00.000Z',
     updatedAt: '2026-09-23T12:00:00.000Z',
   },
@@ -74,6 +84,7 @@ const FIXTURE_ITEMS = [
     category: 'General',
     summary: 'Older summary',
     sourceUrl: 'https://www.gov.uk/test-update',
+    officialSources: [{ title: 'GOV.UK', url: 'https://www.gov.uk/test-update' }],
     createdAt: '2026-09-22T12:00:00.000Z',
     updatedAt: '2026-09-22T12:00:01.000Z',
   },
@@ -86,6 +97,7 @@ const FIXTURE_ITEMS = [
     category: 'General',
     summary: 'Future source metadata summary',
     sourceUrl: '',
+    officialSources: [{ title: 'GOV.UK', url: 'https://www.gov.uk/future-metadata' }],
     createdAt: '2026-09-25T12:00:00.000Z',
     updatedAt: '2026-09-25T12:00:01.000Z',
   },
@@ -98,8 +110,53 @@ const FIXTURE_ITEMS = [
     category: 'General',
     summary: 'Fallback summary',
     sourceUrl: '',
+    officialSources: [{ title: 'GOV.UK', url: 'https://www.gov.uk/fallback' }],
     createdAt: '2026-09-18T12:00:00.000Z',
     updatedAt: '2026-09-18T12:00:00.000Z',
+  },
+];
+
+const OLD_AI_WRITTEN_ITEMS = [
+  {
+    id: 'old-ai-item',
+    title: 'Old AI written item without official sources',
+    status: 'Active',
+    date: '20 September 2026',
+    parsedDate: OLDER_EVENT_MS + 86_400_000,
+    category: 'Work',
+    summary: 'Old AI summary',
+    sourceUrl: 'https://www.gov.uk/old-ai-source',
+    createdAt: '2026-09-23T12:00:00.000Z',
+    updatedAt: '2026-09-23T12:00:00.000Z',
+  },
+  {
+    id: 'empty-official-sources',
+    title: 'Item with empty official sources',
+    status: 'Active',
+    date: '20 September 2026',
+    parsedDate: OLDER_EVENT_MS + 86_400_000,
+    category: 'Work',
+    summary: 'Empty official sources summary',
+    sourceUrl: 'https://www.gov.uk/empty-sources',
+    officialSources: [],
+    createdAt: '2026-09-23T12:00:00.000Z',
+    updatedAt: '2026-09-23T12:00:00.000Z',
+  },
+  {
+    id: 'mixed-official-sources',
+    title: 'Item with a non GOV.UK official source',
+    status: 'Active',
+    date: '20 September 2026',
+    parsedDate: OLDER_EVENT_MS + 86_400_000,
+    category: 'Work',
+    summary: 'Mixed official sources summary',
+    sourceUrl: 'https://www.gov.uk/mixed-sources',
+    officialSources: [
+      { title: 'GOV.UK', url: 'https://www.gov.uk/mixed-sources' },
+      { title: 'Other', url: 'https://example.com/not-official' },
+    ],
+    createdAt: '2026-09-23T12:00:00.000Z',
+    updatedAt: '2026-09-23T12:00:00.000Z',
   },
 ];
 
@@ -220,7 +277,12 @@ describe('archive prerender generator', () => {
       const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
       if (pathname === '/valid') {
         response.setHeader('content-type', 'application/json');
-        response.end(JSON.stringify({ items: FIXTURE_ITEMS }));
+        response.end(JSON.stringify({ items: [...FIXTURE_ITEMS, ...OLD_AI_WRITTEN_ITEMS] }));
+        return;
+      }
+      if (pathname === '/empty') {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify({ items: [] }));
         return;
       }
       if (pathname === '/malformed') {
@@ -257,6 +319,14 @@ describe('archive prerender generator', () => {
       expect(valid.html).toContain('&amp;');
       expect(valid.html).not.toContain('javascript:alert(1)');
       expect(valid.html).toContain('href="https://www.gov.uk/test-update"');
+      for (const oldItem of OLD_AI_WRITTEN_ITEMS) {
+        expect(valid.html).not.toContain(escapeHtml(oldItem.title));
+      }
+      expect(valid.html).toContain(ARCHIVE_DESCRIPTION);
+      for (const [href, label] of GOV_LINKS) {
+        expect(valid.html).toContain(`href="${href}"`);
+        expect(valid.html).toContain(label);
+      }
 
       const first = firstArticle(valid.html);
       const hydratedFirst = [...FIXTURE_ITEMS].sort((left, right) => Number(right.parsedDate) - Number(left.parsedDate))[0];
@@ -304,12 +374,22 @@ describe('archive prerender generator', () => {
       expect(lastmodFor(valid.sitemap, 'https://uk-immigration-compass.vercel.app/')).toBe(ORIGINAL_HOMEPAGE_LASTMOD);
       expect(lastmodFor(valid.sitemap, 'https://uk-immigration-compass.vercel.app/other-page')).toBe(ORIGINAL_UNRELATED_LASTMOD);
 
-      for (const route of ['/malformed', '/network']) {
+      for (const route of ['/malformed', '/network', '/empty']) {
         const fallbackDist = await createFixture(root, route.slice(1));
         await runGenerator(fallbackDist, `${baseUrl}${route}`);
         const fallback = await readGenerated(fallbackDist);
         expect(fallback.html).toContain('No records are shown in this static snapshot.');
         expect(fallback.html).not.toContain('Latest updates</h2>\n        <div');
+        expect(fallback.html).toContain('Update Archive');
+        expect(fallback.html).toContain(ARCHIVE_DESCRIPTION);
+        for (const [href, label] of GOV_LINKS) {
+          expect(fallback.html).toContain(`href="${href}"`);
+          expect(fallback.html).toContain(label);
+        }
+        for (const oldItem of OLD_AI_WRITTEN_ITEMS) {
+          expect(fallback.html).not.toContain(escapeHtml(oldItem.title));
+        }
+        expect(jsonLdFrom(fallback.html).mainEntity).toBeUndefined();
         expect(lastmodFor(fallback.sitemap, ARCHIVE_URL)).toBe(BUILD_TIMESTAMP);
         expect(lastmodFor(fallback.sitemap, 'https://uk-immigration-compass.vercel.app/')).toBe(ORIGINAL_HOMEPAGE_LASTMOD);
         expect(lastmodFor(fallback.sitemap, 'https://uk-immigration-compass.vercel.app/other-page')).toBe(ORIGINAL_UNRELATED_LASTMOD);

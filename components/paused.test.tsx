@@ -19,11 +19,12 @@ jest.mock('@vercel/analytics', () => ({
 
 jest.mock('../services/apiClient', () => ({
   apiClient: {
-    fetchOfficialNews: jest.fn().mockResolvedValue({
-      news: [],
-      rules: [],
+    fetchUpdates: jest.fn().mockResolvedValue({
+      items: [],
+      sources: [],
       checkedAt: '2026-12-23T12:00:00.000Z',
     }),
+    fetchUpdatesArchive: jest.fn().mockResolvedValue({ items: [] }),
     fetchSponsorChanges: jest.fn().mockResolvedValue([]),
     fetchSponsorDirectory: jest.fn().mockResolvedValue({
       total: 0,
@@ -73,6 +74,11 @@ function renderPrerenderOutput() {
     readFileSync(resolve(process.cwd(), 'index.html'), 'utf8'),
     'utf8'
   );
+  writeFileSync(
+    join(distDir, 'sitemap.xml'),
+    readFileSync(resolve(process.cwd(), 'public', 'sitemap.xml'), 'utf8'),
+    'utf8'
+  );
   const result = spawnSync(
     process.execPath,
     [resolve(process.cwd(), 'scripts', 'generate-archive-prerender.mjs')],
@@ -107,7 +113,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-test('test_1_no_page_says_daily', async () => {
+test('test_1_no_page_says_news_is_paused', async () => {
   for (const path of [
     '/',
     '/#/sponsors',
@@ -117,37 +123,44 @@ test('test_1_no_page_says_daily', async () => {
     '/#/terms',
   ]) {
     const { container } = await renderAt(path);
-    expect(container.textContent || '').not.toMatch(/daily/i);
+    expect(container.textContent || '').not.toMatch(/news is paused/i);
+    expect(container.textContent || '').not.toMatch(/Last updated: 30 November 2026/i);
     cleanup();
   }
 
   const archive = await renderAt('/updates/archive');
-  expect(archive.container.textContent || '').not.toMatch(/daily/i);
+  expect(archive.container.textContent || '').not.toMatch(/news is paused/i);
+  expect(archive.container.textContent || '').not.toMatch(/Last updated: 30 November 2026/i);
   cleanup();
 
   for (const file of ['index.html', 'metadata.json', 'public/sitemap.xml']) {
     const contents = readFileSync(resolve(process.cwd(), file), 'utf8');
-    expect(contents).not.toMatch(/daily/i);
+    expect(contents).not.toMatch(/news is paused/i);
+    expect(contents).not.toMatch(/Last updated: 30 November 2026/i);
   }
 
   const prerender = renderPrerenderOutput();
   try {
-    expect(prerender.output).not.toMatch(/daily/i);
+    expect(prerender.output).not.toMatch(/news is paused/i);
+    expect(prerender.output).not.toMatch(/Last updated: 30 November 2026/i);
   } finally {
     prerender.cleanup();
   }
 });
 
-test('test_2_official_news_pages', async () => {
+test('test_2_restored_news_and_archive_screens', async () => {
   const news = await renderAt('/');
-  expect(screen.getByRole('heading', { name: 'News from GOV.UK' })).toBeInTheDocument();
-  expect(news.container.textContent || '').not.toMatch(/news is paused/i);
+  expect(screen.getByRole('heading', { name: 'Latest Updates' })).toBeInTheDocument();
+  expect(news.container.textContent || '').toContain(
+    'Straight from GOV.UK, checked every day and explained in plain English.'
+  );
+  expect(news.container.textContent || '').toContain('Verified Sources');
   cleanup();
 
   const archive = await renderAt('/updates/archive');
-  expect(screen.getByRole('heading', { name: 'Official News' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Update Archive' })).toBeInTheDocument();
   expect(archive.container.textContent || '').toContain(
-    'Immigration news and rule changes from GOV.UK.'
+    'Immigration updates from GOV.UK over the past year, searchable and organised by category.'
   );
   expect(archive.container.textContent || '').not.toMatch(/news is paused/i);
 });
@@ -184,7 +197,10 @@ test('test_4_letter_page_switched_off', async () => {
   fetchMock.mockClear();
   const { container } = await renderAt('/#/jargon-buster');
   expect(screen.getByRole('heading', { name: 'Legal Jargon Buster' })).toBeInTheDocument();
-  expect(container.textContent || '').toContain('This tool is switched off.');
+  expect(container.textContent || '').toContain(
+    "Received a confusing Home Office letter, or stuck on a clause you can't unpick? This tool is switched off for now, but a regulated adviser can help."
+  );
+  expect(container.textContent || '').toContain('Help with a letter');
   expect(
     container.textContent || ''
   ).toContain('The letter tool is switched off. To get help with a letter, find a regulated immigration adviser on GOV.UK.');

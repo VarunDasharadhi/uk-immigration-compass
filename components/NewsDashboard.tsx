@@ -7,18 +7,34 @@ import { UpdateCard } from './news/UpdateCard';
 import { UpdateDetailModal } from './news/UpdateDetailModal';
 import { CategoryIcon, CATEGORIES } from './news/newsShared';
 import { Reveal } from './Reveal';
-import { AlertsSignup } from './AlertsSignup';
 import { cacheGet, cacheSet, cacheHas } from '../utils/cache';
 import {
   ExternalLink, Filter, AlertCircle, CheckCircle2, Newspaper,
 } from 'lucide-react';
 import { SectionMotif } from './SectionMotif';
 
+function formatCheckedAt(value?: string): string {
+  if (!value) return 'Not known';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Not known';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Europe/London',
+    }).format(date);
+  } catch {
+    return 'Not known';
+  }
+}
+
 export const NewsDashboard: React.FC = () => {
   // Keep the feed light: recent updates only, full history lives in the archive.
   const FEED_LIMIT = 8;
   const [newsItems, setNewsItems] = useState<NewsItem[]>(() => cacheGet<NewsItem[]>('news:items') ?? []);
   const [sources, setSources] = useState<GroundingChunk[]>(() => cacheGet<GroundingChunk[]>('news:sources') ?? []);
+  const [checkedAt, setCheckedAt] = useState<string>(() => cacheGet<string>('news:checkedAt') ?? '');
   const [loading, setLoading] = useState<boolean>(() => !cacheHas('news:items'));
   const [error, setError] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -31,8 +47,10 @@ export const NewsDashboard: React.FC = () => {
       const result = await apiClient.fetchUpdates();
       cacheSet('news:items', result.items || []);
       cacheSet('news:sources', result.sources || []);
+      cacheSet('news:checkedAt', result.checkedAt ?? '');
       setSources(result.sources || []);
       setNewsItems(result.items || []);
+      setCheckedAt(result.checkedAt ?? '');
     } catch (err) {
       // A failed refresh keeps the cached feed on screen; only a cold visit
       // with nothing to show surfaces the error.
@@ -65,7 +83,7 @@ export const NewsDashboard: React.FC = () => {
         <div>
           <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">Latest Updates</h2>
           <p className="text-slate-500 dark:text-slate-400 mt-3 text-lg font-light max-w-2xl">
-            Straight from Parliament and the Home Office, tracked as it happens and explained in plain English.
+            Straight from GOV.UK, checked every day and explained in plain English.
           </p>
         </div>
       </Reveal>
@@ -76,7 +94,7 @@ export const NewsDashboard: React.FC = () => {
           {[
             { value: newsItems.length.toLocaleString(), label: 'live updates tracked' },
             { value: String(new Set(newsItems.map(n => n.category)).size), label: 'categories covered' },
-            { value: 'Daily', label: 'refresh from official sources' },
+            { value: formatCheckedAt(checkedAt), label: 'last refresh from official sources' },
           ].map((stat, i) => (
             <div key={i} className="bg-white/70 dark:bg-slate-900/60 rounded-2xl border border-slate-200/70 dark:border-slate-800 p-4 text-center">
               <p className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">{stat.value}</p>
@@ -164,9 +182,6 @@ export const NewsDashboard: React.FC = () => {
 
           {/* Sidebar */}
           <aside className="lg:col-span-4 xl:col-span-3">
-            <Reveal delay={100} className="mb-6">
-              <AlertsSignup />
-            </Reveal>
             <Reveal delay={150} className="sticky top-28">
               <div className="bg-slate-900 text-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl ring-1 ring-white/10">
               <div className="flex items-center justify-between mb-6">
@@ -177,7 +192,7 @@ export const NewsDashboard: React.FC = () => {
               </div>
 
               <p className="text-xs text-slate-400 mb-6 leading-relaxed border-b border-slate-800 pb-4">
-                Every update comes from official GOV.UK, House of Commons Library, and Hansard records.
+                Every update comes from official GOV.UK pages.
               </p>
 
               <div className="space-y-3">
@@ -242,7 +257,7 @@ export const NewsDashboard: React.FC = () => {
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 This feed tracks Home Office announcements, visa policy changes and
-                parliamentary debates as they happen, with the impact and timeline
+                ministers&apos; statements on GOV.UK, with the impact and timeline
                 spelled out for each update.
               </p>
             </details>
@@ -251,9 +266,7 @@ export const NewsDashboard: React.FC = () => {
                 What does &quot;leave to remain&quot; mean?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                It means permission to stay in the UK for a limited time. Paste any
-                Home Office letter into the Jargon Buster tab and terms like this will
-                be explained in plain English.
+                It means permission to stay in the UK for a limited time.
               </p>
             </details>
             <details className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 p-4">
@@ -261,7 +274,7 @@ export const NewsDashboard: React.FC = () => {
                 How can I follow immigration petitions in the UK?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                The Petitions tab shows live signature counts for immigration
+                The Petitions tab shows signature counts for immigration
                 petitions before UK Parliament, and how close each one is to being
                 considered for a debate.
               </p>

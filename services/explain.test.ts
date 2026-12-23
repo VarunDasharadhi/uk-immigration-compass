@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 
 const mockCreate = jest.fn();
 const mockAnthropic = jest.fn();
@@ -30,10 +30,6 @@ jest.mock('./cache.js', () => ({
   setStrict: (...args: any[]) => mockSet(...args),
 }));
 
-jest.mock('../services/apiClient', () => ({
-  apiClient: { fetchOfficialNews: jest.fn() },
-}));
-
 jest.mock('../data/sample-explanations.json', () => ({
   'https://www.gov.uk/rules/sample-rule': {
     updatedAt: '2026-01-02T00:00:00Z',
@@ -57,10 +53,7 @@ import { CHECK_PROMPT, explainDocument, PROMPT, verifyExplanation } from './expl
 import { runExplanations } from './explainNews';
 import { fetchNewsWithExplanations } from './newsWithExplanations';
 import { fetchDocumentText } from './govukText';
-import { OfficialNews } from '../components/OfficialNews';
-import { apiClient } from '../services/apiClient';
-
-const mockFetchOfficialNews = apiClient.fetchOfficialNews as jest.Mock;
+import { UpdateDetailModal } from '../components/news/UpdateDetailModal';
 const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
 
@@ -508,52 +501,40 @@ test('test_9_samples_appear_only_in_preview_and_are_labelled', async () => {
   expect(production.news[0].explanationIsSample).toBeUndefined();
 });
 
-test('test_10_official_news_page_shows_ai_label_and_no_start_date_line', async () => {
-  mockFetchOfficialNews.mockResolvedValue({
-    news: [
-      {
-        title: 'News with summary',
-        summary: 'Official summary',
-        date: NEWS_DATE_ONE,
-        url: 'https://www.gov.uk/government/news/with-summary',
-        type: 'News story',
-        explanation: {
-          whatChanges: [{ text: 'The rule changes.', quote: 'The rule changes for all applicants.' }],
-          whoIsAffected: [],
-          startDates: [],
-        },
-        explanationIsSample: true,
-      },
+test('test_10_news_detail_modal_shows_ai_label_and_official_sources', () => {
+  const item = {
+    id: 'news-1',
+    title: 'News with summary',
+    status: 'Active',
+    date: '20 December 2026',
+    parsedDate: Date.parse(NEWS_DATE_ONE),
+    category: 'General' as const,
+    summary: 'Official summary',
+    details: 'Official details',
+    impact: 'All applicants',
+    nextSteps: 'Check GOV.UK',
+    timeline: '20 December 2026:Announced',
+    searchKeywords: 'news',
+    sourceUrl: 'https://www.gov.uk/government/news/with-summary',
+    createdAt: NEWS_DATE_ONE,
+    updatedAt: NEWS_DATE_ONE,
+    aiWritten: true,
+    officialSources: [
+      { title: 'News with summary', url: 'https://www.gov.uk/government/news/with-summary' },
+      { title: 'Official guidance', url: 'https://www.gov.uk/guidance/immigration-rules' },
     ],
-    rules: [],
-    checkedAt: '2026-12-23T06:05:00.000Z',
-  });
+  };
 
-  const { container } = render(React.createElement(OfficialNews));
+  render(React.createElement(UpdateDetailModal, { item, officialSources: [], onClose: () => undefined }));
 
-  expect(await screen.findByText('News with summary')).toBeInTheDocument();
-  const summary = screen.getByText('Plain English summary (AI)');
-  const outerDetails = summary.closest('details') as HTMLDetailsElement;
-  expect(outerDetails).not.toBeNull();
-  expect(outerDetails.open).toBe(false);
-  fireEvent.click(summary);
-
+  expect(screen.getByText('News with summary')).toBeInTheDocument();
   expect(
-    screen.getByText('Written by AI from the linked GOV.UK page. Not legal advice. Check the original.')
+    screen.getByText(
+      'Written by AI from the official page and can be wrong. Check the original before you act.'
+    )
   ).toBeInTheDocument();
-  expect(
-    screen.getByText('Preview sample, not produced by the live system.')
-  ).toBeInTheDocument();
-  expect(screen.getByText('What changes')).toBeInTheDocument();
-  expect(screen.queryByText('Who is affected')).not.toBeInTheDocument();
-  expect(screen.getByText('When it starts')).toBeInTheDocument();
-  expect(
-    screen.getByText('We could not find a start date in this document.')
-  ).toBeInTheDocument();
-  expect(screen.getByText('Show the wording this comes from')).toBeInTheDocument();
-  expect(container.textContent || '').toContain(
-    'Titles and official summaries are copied word for word from GOV.UK.'
-  );
+  const extraSource = screen.getByRole('link', { name: 'Official guidance' });
+  expect(extraSource).toHaveAttribute('href', 'https://www.gov.uk/guidance/immigration-rules');
 });
 
 test('test_11_document_text_uses_explanatory_memorandum_attachment', async () => {

@@ -19,7 +19,7 @@ const FAQ_SCHEMA = {
       name: 'Where can I find the latest UK immigration rule changes?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'The News page lists the latest Immigration Rules changes and official news, copied from GOV.UK with links to the originals.',
+        text: 'This feed tracks Home Office announcements, visa policy changes and ministers\' statements on GOV.UK, with the impact and timeline spelled out for each update.',
       },
     },
     {

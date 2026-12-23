@@ -21,7 +21,8 @@ jest.mock('@vercel/analytics', () => ({
 jest.mock('../services/apiClient', () => ({
   apiClient: {
     fetchPetitions: jest.fn(),
-    fetchOfficialNews: jest.fn(),
+    fetchUpdates: jest.fn(),
+    fetchUpdatesArchive: jest.fn(),
     fetchSponsorChanges: jest.fn(),
     fetchSponsorDirectory: jest.fn(),
     fetchSponsorNews: jest.fn(),
@@ -31,7 +32,8 @@ jest.mock('../services/apiClient', () => ({
 }));
 
 const fetchPetitionsMock = apiClient.fetchPetitions as jest.Mock;
-const fetchOfficialNewsMock = apiClient.fetchOfficialNews as jest.Mock;
+const fetchUpdatesMock = apiClient.fetchUpdates as jest.Mock;
+const fetchUpdatesArchiveMock = apiClient.fetchUpdatesArchive as jest.Mock;
 
 function dayString(daysAgo: number): string {
   return new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -75,11 +77,12 @@ async function renderAppAt(path: string) {
 beforeEach(() => {
   jest.clearAllMocks();
   cacheDelete('petitions');
-  fetchOfficialNewsMock.mockResolvedValue({
-    news: [],
-    rules: [],
+  fetchUpdatesMock.mockResolvedValue({
+    items: [],
+    sources: [],
     checkedAt: '2026-12-23T12:00:00.000Z',
   });
+  fetchUpdatesArchiveMock.mockResolvedValue({ items: [] });
   fetchPetitionsMock.mockResolvedValue(sampleResult([]));
   window.history.replaceState(null, '', '/');
 });
@@ -129,7 +132,7 @@ test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
   );
   const news = await renderAppAt('/');
   await waitFor(() => {
-    expect(screen.getByRole('heading', { name: 'News from GOV.UK' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Latest Updates' })).toBeInTheDocument();
   });
   expect(news.container.textContent || '').not.toMatch(/\blive\b/i);
   expect(document.title).not.toMatch(/\blive\b/i);
