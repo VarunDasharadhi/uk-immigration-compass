@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AskRequest, ModelId } from '../services/news/models.js';
-import { ModelError, setAskDirMode } from '../services/news/models.js';
+import type { AskRequest, ModelId, NeuronBudget } from '../services/news/models.js';
+import { ModelError, askModel, setAskDirMode } from '../services/news/models.js';
 import {
   consumeRateLimitRetryAfterMs,
   processDocuments,
@@ -17,11 +17,15 @@ import {
 import { writeCard as defaultWriteCard, writerReady as defaultWriterReady } from '../services/news/write.js';
 import type { CardStore, NewsState } from '../services/news/types.js';
 
+export const ARCHIVE_NEURON_CAP = 2000;
+export const DEFAULT_NEURON_FILE = '.cache/cf-neurons.json';
+
 export interface FillArgs {
   since: string;
   maxUnits: number;
   seed: string;
   askDir: string | null;
+  neuronFile: string;
   list: boolean;
 }
 
@@ -58,6 +62,7 @@ export function parseArgs(argv: string[], now: Date = new Date()): FillArgs {
     maxUnits: Number.POSITIVE_INFINITY,
     seed: 'data/news-seed.json',
     askDir: null,
+    neuronFile: DEFAULT_NEURON_FILE,
     list: false,
   };
   let index = 0;
@@ -83,6 +88,11 @@ export function parseArgs(argv: string[], now: Date = new Date()): FillArgs {
     } else if (token === '--ask-dir' || token.startsWith('--ask-dir=')) {
       const parsed = optionValue(argv, index, '--ask-dir');
       args.askDir = parsed.value;
+      index = parsed.next;
+    } else if (token === '--neuron-file' || token.startsWith('--neuron-file=')) {
+      const parsed = optionValue(argv, index, '--neuron-file');
+      if (!parsed.value) throw new Error('--neuron-file needs a path');
+      args.neuronFile = parsed.value;
       index = parsed.next;
     } else {
       throw new Error(`Unknown argument: ${token}`);
@@ -169,13 +179,77 @@ function saveSeedFile(filePath: string, store: CardStore, state: NewsState): voi
   fs.renameSync(tempPath, filePath);
 }
 
+function readNeuronFile(filePath: string): Record<string, number> {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('bad neuron file');
+  }
+  const counts: Record<string, number> = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error('bad neuron file');
+    }
+    counts[key] = Math.ceil(value);
+  }
+  return counts;
+}
+
+function writeNeuronFile(filePath: string, counts: Record<string, number>): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(counts, null, 2), 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
+export function createFileNeuronBudget(
+  filePath: string,
+  dateKey: string,
+  limit: number
+): NeuronBudget {
+  return {
+    async reserve(neurons: number): Promise<boolean> {
+      const amount = Math.max(0, Math.ceil(neurons));
+      if (amount === 0) return true;
+      try {
+        const counts = readNeuronFile(filePath);
+        const current = counts[dateKey] ?? 0;
+        if (current + amount > limit) return false;
+        counts[dateKey] = current + amount;
+        writeNeuronFile(filePath, counts);
+        return true;
+      } catch (err) {
+        console.error('[Archive] Neuron budget failed:', err);
+        return false;
+      }
+    },
+    async settle(reserved: number, used: number): Promise<void> {
+      const reservedAmount = Math.max(0, Math.ceil(reserved));
+      const usedAmount = Math.max(0, Math.ceil(used));
+      const delta = usedAmount - reservedAmount;
+      if (delta === 0) return;
+      const counts = readNeuronFile(filePath);
+      const current = counts[dateKey] ?? 0;
+      counts[dateKey] = Math.max(0, current + delta);
+      writeNeuronFile(filePath, counts);
+    },
+  };
+}
+
 function defaultSleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 export async function runFillArchive(options: FillRunOptions = {}): Promise<FillRunResult> {
   const now = options.now ?? (() => new Date());
-  const args = parseArgs(options.argv ?? process.argv.slice(2), now());
+  const startedAt = now();
+  const args = parseArgs(options.argv ?? process.argv.slice(2), startedAt);
   const sleep = options.sleep ?? defaultSleep;
   const seedPath = path.resolve(process.cwd(), args.seed);
   const listDocuments = options.deps?.listDocuments ?? defaultListDocuments;
@@ -198,13 +272,20 @@ export async function runFillArchive(options: FillRunOptions = {}): Promise<Fill
   const store: CardStore = { cards: seed.cards, checkedAt: seed.checkedAt };
   const state = seed.state;
 
-  const ask = args.askDir ? makeAskDir(args.askDir) : null;
+  const neuronFile = path.resolve(process.cwd(), args.neuronFile);
+  const neuronBudget = createFileNeuronBudget(
+    neuronFile,
+    startedAt.toISOString().slice(0, 10),
+    ARCHIVE_NEURON_CAP
+  );
+  const localAsk = (model: ModelId, request: AskRequest): Promise<unknown | null> =>
+    askModel(model, request, neuronBudget);
+  const ask = args.askDir ? makeAskDir(args.askDir) : localAsk;
   const deps: ProcessDeps = {
     listDocuments,
     fetchUnits,
-    writeCard: units => (ask ? defaultWriteCard(units, ask) : defaultWriteCard(units)),
-    findSame: (unit, cards) =>
-      ask ? defaultFindSame(unit, cards, ask) : defaultFindSame(unit, cards),
+    writeCard: units => defaultWriteCard(units, ask),
+    findSame: (unit, cards) => defaultFindSame(unit, cards, ask),
     writerReady: defaultWriterReady,
     now,
   };
@@ -222,7 +303,7 @@ export async function runFillArchive(options: FillRunOptions = {}): Promise<Fill
     retries: 0,
   };
 
-  if (ask) setAskDirMode(true);
+  if (args.askDir) setAskDirMode(true);
   try {
     while (true) {
       const result = await processDocuments({
@@ -248,7 +329,7 @@ export async function runFillArchive(options: FillRunOptions = {}): Promise<Fill
       break;
     }
   } finally {
-    if (ask) setAskDirMode(false);
+    if (args.askDir) setAskDirMode(false);
   }
 
   console.log(

@@ -794,7 +794,7 @@ test('test_7_free_calls_do_not_count_against_caps_and_a_free_rate_limit_does_not
   try {
     let redis = defaultRunNewsCache();
     process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
-    process.env.CLOUDFLARE_AI_TOKEN = 'test-token';
+    process.env.CLOUDFLARE_WORKERS_AI_TOKEN = 'test-token';
     const incrby = jest.fn(async () => 61);
     redis.incrby.mockImplementation(incrby);
     const doc = makeDoc();
@@ -817,7 +817,7 @@ test('test_7_free_calls_do_not_count_against_caps_and_a_free_rate_limit_does_not
 
     redis = defaultRunNewsCache();
     process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
-    process.env.CLOUDFLARE_AI_TOKEN = 'test-token';
+    process.env.CLOUDFLARE_WORKERS_AI_TOKEN = 'test-token';
     const limitedIncrby = jest.fn(async () => 1);
     redis.incrby.mockImplementation(limitedIncrby);
     listDocumentsMock.mockResolvedValue([doc]);

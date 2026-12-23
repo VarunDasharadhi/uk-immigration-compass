@@ -85,7 +85,7 @@ function setClaudeKeys(): void {
 
 function setFreeKeys(): void {
   process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
-  process.env.CLOUDFLARE_AI_TOKEN = 'test-cloudflare-token';
+  process.env.CLOUDFLARE_WORKERS_AI_TOKEN = 'test-cloudflare-token';
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
 }
 
@@ -99,7 +99,7 @@ beforeEach(() => {
   resetConfig();
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.CLOUDFLARE_ACCOUNT_ID;
-  delete process.env.CLOUDFLARE_AI_TOKEN;
+  delete process.env.CLOUDFLARE_WORKERS_AI_TOKEN;
   delete process.env.OPENROUTER_API_KEY;
 });
 

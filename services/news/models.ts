@@ -77,6 +77,28 @@ export interface AskRequest {
 const ANTHROPIC_TIMEOUT_MS = 90_000;
 const CLOUDFLARE_TIMEOUT_MS = 60_000;
 const OPENROUTER_TIMEOUT_MS = 150_000;
+const CLOUDFLARE_MAX_TOKENS = 4000;
+
+export interface NeuronBudget {
+  reserve(neurons: number): Promise<boolean>;
+  settle(reserved: number, used: number): Promise<void>;
+}
+
+const CLOUDFLARE_NEURON_RATES: Partial<
+  Record<ModelId, { input: number; output: number }>
+> = {
+  '@cf/google/gemma-4-26b-a4b-it': { input: 9091, output: 27273 },
+  '@cf/qwen/qwen3.8-27b': { input: 40909, output: 290909 },
+};
+
+let neuronBudget: NeuronBudget | null = null;
+
+export function setCloudflareNeuronBudget(budget: NeuronBudget | null): void {
+  neuronBudget = budget;
+}
+
+export const setNeuronBudget = setCloudflareNeuronBudget;
+export const setCloudflareBudget = setCloudflareNeuronBudget;
 
 export function isModelId(value: unknown): value is ModelId {
   return typeof value === 'string' && (ALL_MODELS as readonly string[]).includes(value);
@@ -94,7 +116,7 @@ export function hasKey(model: ModelId): boolean {
   const provider = providerOf(model);
   if (provider === 'anthropic') return Boolean(process.env.ANTHROPIC_API_KEY);
   if (provider === 'cloudflare') {
-    return Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_TOKEN);
+    return Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_WORKERS_AI_TOKEN);
   }
   return Boolean(process.env.OPENROUTER_API_KEY);
 }
@@ -274,7 +296,13 @@ interface ChatRequest {
   timeoutMs: number;
 }
 
-async function askChat({ url, provider, apiKey, body, timeoutMs }: ChatRequest): Promise<unknown | null> {
+interface ChatResult {
+  reply: unknown | null;
+  data: unknown;
+  headers: unknown;
+}
+
+async function askChat({ url, provider, apiKey, body, timeoutMs }: ChatRequest): Promise<ChatResult> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -283,7 +311,7 @@ async function askChat({ url, provider, apiKey, body, timeoutMs }: ChatRequest):
       reject(new ModelError('temporary', 'temporary: timeout'));
     }, timeoutMs);
   });
-  const run = async (): Promise<unknown | null> => {
+  const run = async (): Promise<ChatResult> => {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -314,7 +342,7 @@ async function askChat({ url, provider, apiKey, body, timeoutMs }: ChatRequest):
     } catch (err) {
       throw networkError(err, false);
     }
-    return parseChatReply(data);
+    return { reply: parseChatReply(data), data, headers: response.headers };
   };
   try {
     return await Promise.race([run(), timeout]);
@@ -323,11 +351,64 @@ async function askChat({ url, provider, apiKey, body, timeoutMs }: ChatRequest):
   }
 }
 
-async function askCloudflare(model: ModelId, request: AskRequest): Promise<unknown | null> {
+export function cloudflareWorstCaseNeurons(model: ModelId, request: AskRequest): number {
+  const rates = CLOUDFLARE_NEURON_RATES[model];
+  if (!rates) throw new ModelError('fatal', 'fatal: unknown Cloudflare model');
+  const inputTokens = (request.system.length + request.user.length) / 3;
+  const inputNeurons = (inputTokens * rates.input) / 1_000_000;
+  const outputNeurons = (CLOUDFLARE_MAX_TOKENS * rates.output) / 1_000_000;
+  return inputNeurons + outputNeurons;
+}
+
+function neuronCount(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function cloudflareUsedNeurons(headers: unknown, data: unknown): number | null {
+  const fromHeader = neuronCount(getHeader(headers, 'cf-ai-neurons'));
+  if (fromHeader !== null) return fromHeader;
+  if (!isRecord(data)) return null;
+  const result = data.result;
+  for (const container of [data, result]) {
+    if (!isRecord(container) || !isRecord(container.usage)) continue;
+    const fromBody = neuronCount(container.usage.neurons);
+    if (fromBody !== null) return fromBody;
+  }
+  return null;
+}
+
+async function askCloudflare(
+  model: ModelId,
+  request: AskRequest,
+  budget: NeuronBudget | null
+): Promise<unknown | null> {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-  const token = process.env.CLOUDFLARE_AI_TOKEN;
+  const token = process.env.CLOUDFLARE_WORKERS_AI_TOKEN;
   if (!accountId || !token) throw new ModelError('fatal', 'fatal: missing API key');
-  return askChat({
+  const neuronBudgetForCall = budget;
+  if (!neuronBudgetForCall) throw new ModelError('cap', 'cap: no neuron budget');
+  const reserved = cloudflareWorstCaseNeurons(model, request);
+  let allowed = false;
+  try {
+    allowed = await neuronBudgetForCall.reserve(reserved);
+  } catch {
+    throw new ModelError('cap', 'cap: neuron budget failed');
+  }
+  if (!allowed) throw new ModelError('cap', 'cap: neuron budget refused');
+  const result = await askChat({
     url: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`,
     provider: 'cloudflare',
     apiKey: token,
@@ -338,18 +419,25 @@ async function askCloudflare(model: ModelId, request: AskRequest): Promise<unkno
         { role: 'system', content: request.system },
         { role: 'user', content: request.user },
       ],
-      max_tokens: 6000,
+      max_tokens: CLOUDFLARE_MAX_TOKENS,
       temperature: 0.2,
-      reasoning_effort: request.effort,
+      chat_template_kwargs: { enable_thinking: false },
       response_format: { type: 'json_object' },
     },
   });
+  const used = cloudflareUsedNeurons(result.headers, result.data) ?? reserved;
+  try {
+    await neuronBudgetForCall.settle(reserved, used);
+  } catch {
+    console.error('[Models] Neuron budget settle failed');
+  }
+  return result.reply;
 }
 
 async function askOpenRouter(model: ModelId, request: AskRequest): Promise<unknown | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) throw new ModelError('fatal', 'fatal: missing API key');
-  return askChat({
+  const result = await askChat({
     url: 'https://openrouter.ai/api/v1/chat/completions',
     provider: 'openrouter',
     apiKey,
@@ -365,14 +453,19 @@ async function askOpenRouter(model: ModelId, request: AskRequest): Promise<unkno
       response_format: { type: 'json_object' },
     },
   });
+  return result.reply;
 }
 
 export async function askModel(
   model: ModelId,
-  request: AskRequest
+  request: AskRequest,
+  budget?: NeuronBudget | null
 ): Promise<unknown | null> {
   const provider = providerOf(model);
   if (provider === 'anthropic') return await askAnthropic(model, request);
-  if (provider === 'cloudflare') return await askCloudflare(model, request);
+  if (provider === 'cloudflare') {
+    const selected = budget === undefined ? neuronBudget : budget;
+    return await askCloudflare(model, request, selected);
+  }
   return await askOpenRouter(model, request);
 }

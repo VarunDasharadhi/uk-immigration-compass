@@ -6,7 +6,7 @@ import type { Draft } from './card.js';
 import { checkerChain, writerChain } from './chains.js';
 import { officialStart } from './officialStart.js';
 import { ModelError, askModel } from './models.js';
-import type { AskRequest, ModelId } from './models.js';
+import type { AskRequest, ModelId, NeuronBudget } from './models.js';
 import { findSame as defaultFindSame } from './same.js';
 import { fetchUnits as defaultFetchUnits, listDocuments as defaultListDocuments } from './sources.js';
 import { loadStore, saveStore } from './store.js';
@@ -23,8 +23,59 @@ import { writeCard as defaultWriteCard, writerReady as defaultWriterReady } from
 export const MONTHLY_WRITE_CAP = 60;
 export const MONTHLY_CHECK_CAP = 600;
 export const NEWS_DEADLINE_MS = 200_000;
+export const DAILY_NEURON_CAP = 6000;
 const COUNTER_TTL_SECONDS = 40 * 24 * 60 * 60;
+const NEURON_TTL_SECONDS = 3 * 24 * 60 * 60;
 const MAX_WRITE_ATTEMPTS = 3;
+
+interface NeuronCounter {
+  incrby(key: string, amount: number): Promise<unknown>;
+  expire(key: string, seconds: number): Promise<unknown>;
+}
+
+export function createRedisNeuronBudget(
+  redis: NeuronCounter,
+  key: string,
+  limit: number
+): NeuronBudget {
+  return {
+    async reserve(neurons: number): Promise<boolean> {
+      const amount = Math.max(0, Math.ceil(neurons));
+      if (amount === 0) return true;
+      let added = false;
+      try {
+        const next = Number(await redis.incrby(key, amount));
+        added = true;
+        if (next === amount) {
+          await redis.expire(key, NEURON_TTL_SECONDS);
+        }
+        if (next > limit) {
+          await redis.incrby(key, -amount);
+          added = false;
+          return false;
+        }
+        return true;
+      } catch (err) {
+        console.error('[NewsRun] Neuron counter failed:', err);
+        if (added) {
+          try {
+            await redis.incrby(key, -amount);
+          } catch (undoErr) {
+            console.error('[NewsRun] Neuron counter undo failed:', undoErr);
+          }
+        }
+        return false;
+      }
+    },
+    async settle(reserved: number, used: number): Promise<void> {
+      const reservedAmount = Math.max(0, Math.ceil(reserved));
+      const usedAmount = Math.max(0, Math.ceil(used));
+      const delta = usedAmount - reservedAmount;
+      if (delta === 0) return;
+      await redis.incrby(key, delta);
+    },
+  };
+}
 
 export interface RunCounts {
   added: number;
@@ -904,6 +955,8 @@ export async function runNews(): Promise<RunCounts> {
   const month = now.toISOString().slice(0, 7);
   const writeKey = `news:write-calls:${month}`;
   const checkKey = `news:check-calls:${month}`;
+  const neuronKey = `news:cf-neurons:${now.toISOString().slice(0, 10)}`;
+  const neuronBudget = createRedisNeuronBudget(redis, neuronKey, DAILY_NEURON_CAP);
 
   async function bump(key: string): Promise<number> {
     const count = Number(await redis!.incrby(key, 1));
@@ -952,11 +1005,11 @@ export async function runNews(): Promise<RunCounts> {
       }
     }
     try {
-      return await askModel(model, request);
+      return await askModel(model, request, neuronBudget);
     } catch (err) {
       if (
         err instanceof ModelError &&
-        err.kind === 'rate-limit' &&
+        (err.kind === 'rate-limit' || err.kind === 'cap') &&
         model !== 'claude-sonnet-5-6' &&
         model !== 'claude-haiku-5-5'
       ) {
