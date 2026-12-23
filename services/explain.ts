@@ -79,10 +79,12 @@ function validPoint(raw: unknown, normalisedSource: string): ExplanationPoint | 
   const { text, quote } = raw;
   if (typeof text !== 'string' || typeof quote !== 'string') return null;
   if (text.trim().length === 0 || quote.trim().length === 0) return null;
+  if (text.length > 400) return null;
   if (quote.length < 15) return null;
 
   const normalisedQuote = normalise(quote);
-  if (!normalisedQuote || !normalisedSource.includes(normalisedQuote)) return null;
+  if (!normalisedQuote || normalisedQuote.length > 250) return null;
+  if (!normalisedSource.includes(normalisedQuote)) return null;
 
   const quoteNumbers = new Set(extractNumbers(normalisedQuote));
   for (const number of extractNumbers(text)) {
@@ -140,12 +142,19 @@ export function isFatalExplainError(err: unknown): boolean {
   return false;
 }
 
-const CHECK_SCHEMA = {
-  type: 'object' as const,
-  additionalProperties: false,
-  required: ['drop'],
-  properties: { drop: { type: 'array' as const, items: { type: 'string' as const } } },
-};
+function checkSchema(ids: string[]) {
+  return {
+    type: 'object' as const,
+    additionalProperties: false,
+    required: ['drop'],
+    properties: {
+      drop: {
+        type: 'array' as const,
+        items: { type: 'string' as const, enum: ids },
+      },
+    },
+  };
+}
 
 async function askForJson(
   client: Anthropic,
@@ -178,10 +187,24 @@ async function askForJson(
   }
 }
 
+function pointIds(explanation: Explanation): string[] {
+  const ids = (points: ExplanationPoint[], prefix: string) =>
+    points.map((_point, index) => `${prefix}${index + 1}`);
+  return [
+    ...ids(explanation.whatChanges, 'c'),
+    ...ids(explanation.whoIsAffected, 'w'),
+    ...ids(explanation.startDates, 's'),
+  ];
+}
+
 // The second call can only remove points. Without a usable answer nothing is shown.
 function applyCheck(explanation: Explanation, reply: unknown): Explanation | null {
   if (!isRecord(reply) || !Array.isArray(reply.drop)) return null;
-  const drop = new Set(reply.drop);
+  const validIds = new Set(pointIds(explanation));
+  for (const id of reply.drop) {
+    if (typeof id !== 'string' || !validIds.has(id)) return null;
+  }
+  const drop = new Set<string>(reply.drop as string[]);
   const keep = (points: ExplanationPoint[], prefix: string) =>
     points.filter((_point, index) => !drop.has(`${prefix}${index + 1}`));
   const whatChanges = keep(explanation.whatChanges, 'c');
@@ -221,7 +244,7 @@ export async function explainDocument(
     client,
     CHECK_PROMPT,
     `${document}\n\n<points>\n${numbered(draft)}\n</points>`,
-    CHECK_SCHEMA,
+    checkSchema(pointIds(draft)),
     'medium'
   );
   return applyCheck(draft, reply);

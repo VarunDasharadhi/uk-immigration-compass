@@ -318,3 +318,199 @@ test('test_7_health_lists_stale_steps_on_both_api_health_and_server_js', async (
     await started.close();
   }
 });
+
+
+test('test_8_register_refresh_rejects_for_cron_only_when_register_not_loaded', async () => {
+  freshModules();
+  silentConsole();
+  const cache = {
+    get: jest.fn().mockResolvedValue(undefined),
+    getFresh: jest.fn().mockResolvedValue(undefined),
+    set: jest.fn().mockResolvedValue(undefined),
+    setStrict: jest.fn().mockResolvedValue(undefined),
+    setMany: jest.fn().mockResolvedValue(undefined),
+    has: jest.fn().mockReturnValue(false),
+    load: jest.fn(),
+    ageMs: jest.fn().mockReturnValue(Infinity),
+    getRedisClient: jest.fn().mockReturnValue(null),
+  };
+  jest.doMock('./cache.js', () => cache);
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    text: async () => '<html>no csv link here</html>',
+  }) as unknown as typeof fetch;
+
+  const { refreshSponsorRegister } = await import('./aiService.js');
+  await expect(refreshSponsorRegister()).resolves.toBeUndefined();
+  await expect(refreshSponsorRegister({ strict: true })).rejects.toThrow();
+
+  global.fetch = jest.fn().mockRejectedValue(new Error('register down')) as unknown as typeof fetch;
+  await expect(refreshSponsorRegister()).resolves.toBeUndefined();
+  await expect(refreshSponsorRegister({ strict: true })).rejects.toThrow('register down');
+});
+
+test('test_9_history_refresh_rejects_for_cron_only_when_over_ten_percent_missing', async () => {
+  freshModules();
+  silentConsole();
+  const cache = {
+    get: jest.fn().mockResolvedValue(undefined),
+    getFresh: jest.fn().mockResolvedValue(undefined),
+    set: jest.fn().mockResolvedValue(undefined),
+    setStrict: jest.fn().mockResolvedValue(undefined),
+    setMany: jest.fn().mockResolvedValue(undefined),
+    has: jest.fn().mockReturnValue(false),
+    load: jest.fn(),
+    ageMs: jest.fn().mockReturnValue(Infinity),
+    getRedisClient: jest.fn().mockReturnValue(null),
+  };
+  jest.doMock('./cache.js', () => cache);
+  global.fetch = jest.fn().mockRejectedValue(new Error('bucket down')) as unknown as typeof fetch;
+
+  const { refreshAllHistoryBuckets } = await import('./aiService.js');
+  await expect(refreshAllHistoryBuckets()).resolves.toBeUndefined();
+  await expect(refreshAllHistoryBuckets({ strict: true })).rejects.toThrow();
+});
+
+test('test_10_cron_records_core_successes_before_running_explanations', async () => {
+  freshModules();
+  silentConsole();
+  process.env.CRON_SECRET = 'test-secret';
+  const events: string[] = [];
+  const refreshPetitions = jest.fn(async () => {
+    events.push('petitions');
+    return {};
+  });
+  const refreshSponsorRegister = jest.fn(async () => {
+    events.push('register');
+  });
+  const refreshAllHistoryBuckets = jest.fn(async () => {
+    events.push('history');
+  });
+  const runExplanations = jest.fn(async () => {
+    events.push('explain');
+    return { explained: 1, skipped: null };
+  });
+  const cacheGetFresh = jest.fn().mockResolvedValue({});
+  const cacheSet = jest.fn(async (_key: string, value: any) => {
+    events.push(value && value.explainNews ? 'store:all' : 'store:core');
+  });
+
+  jest.doMock('./aiService.js', () => ({
+    refreshPetitions,
+    refreshSponsorRegister,
+    refreshAllHistoryBuckets,
+  }));
+  jest.doMock('./explainNews.js', () => ({ runExplanations }));
+  jest.doMock('./cache.js', () => ({
+    getFresh: cacheGetFresh,
+    set: cacheSet,
+    setStrict: jest.fn(),
+    get: jest.fn(),
+    setMany: jest.fn(),
+    has: jest.fn(),
+    load: jest.fn(),
+    ageMs: jest.fn(),
+    getRedisClient: jest.fn().mockReturnValue(null),
+  }));
+
+  const handler = (await import('../api/cron/refresh.js')).default;
+  const res = mockRes();
+  await handler({ headers: { authorization: 'Bearer test-secret' } } as any, res as any);
+
+  expect(res.status).not.toHaveBeenCalledWith(500);
+  expect(refreshSponsorRegister).toHaveBeenCalledWith({ strict: true });
+  expect(refreshAllHistoryBuckets).toHaveBeenCalledWith({ strict: true });
+  expect(events.indexOf('explain')).toBeGreaterThan(events.indexOf('store:core'));
+  expect(events.indexOf('store:all')).toBeGreaterThan(events.indexOf('explain'));
+  const writes = cacheSet.mock.calls.map(call => call[1]);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toEqual(
+    expect.objectContaining({
+      refreshPetitions: expect.any(String),
+      refreshSponsorRegister: expect.any(String),
+      refreshAllHistoryBuckets: expect.any(String),
+    })
+  );
+  expect(writes[0]).not.toHaveProperty('explainNews');
+  expect(writes[1]).toEqual(
+    expect.objectContaining({
+      refreshPetitions: expect.any(String),
+      refreshSponsorRegister: expect.any(String),
+      refreshAllHistoryBuckets: expect.any(String),
+      explainNews: expect.any(String),
+    })
+  );
+});
+
+test('test_11_petitions_fails_on_any_first_page_error_or_empty_final_list', async () => {
+  freshModules();
+  silentConsole();
+  const oldResult = {
+    petitions: [
+      {
+        id: 'pet-old',
+        title: 'Old petition',
+        summary: 'Old summary',
+        signatures: 123,
+        status: 'Open',
+        isActive: true,
+      },
+    ],
+    sources: [],
+    signatureHistory: [{ date: '2026-12-20', total: 123 }],
+  };
+  const store = new Map<string, any>([['petitions:v3', oldResult]]);
+  const cache = {
+    get: jest.fn(async (key: string) => store.get(key)),
+    getFresh: jest.fn(async (key: string) => store.get(key)),
+    set: jest.fn(async (key: string, data: any) => { store.set(key, data); }),
+    setStrict: jest.fn(async (key: string, data: any) => { store.set(key, data); }),
+    setMany: jest.fn().mockResolvedValue(undefined),
+    has: jest.fn(),
+    load: jest.fn(),
+    ageMs: jest.fn().mockReturnValue(Infinity),
+    getRedisClient: jest.fn().mockReturnValue(null),
+  };
+  jest.doMock('./cache.js', () => cache);
+
+  const attributes = (action: string) => ({
+    action,
+    signature_count: 10,
+    state: 'open',
+    background: '',
+    debate_outcome_at: null,
+    debate_scheduled_on: null,
+    government_response_at: null,
+    response_threshold_reached_at: null,
+  });
+
+  global.fetch = jest.fn(async (input: any) => {
+    const url = String(input);
+    if (url.includes('q=visa')) return { ok: false, status: 500, json: async () => ({}) };
+    return {
+      ok: true,
+      json: async () => ({
+        data: [{ id: 1, attributes: attributes('Visa reform petition') }],
+        links: { next: null },
+      }),
+    };
+  }) as unknown as typeof fetch;
+
+  const { refreshPetitions, getPetitions } = await import('./aiService.js');
+  await expect(refreshPetitions()).rejects.toThrow();
+  expect(cache.set).not.toHaveBeenCalled();
+  expect(store.get('petitions:v3')).toBe(oldResult);
+  expect(await getPetitions()).toBe(oldResult);
+
+  global.fetch = jest.fn(async () => ({
+    ok: true,
+    json: async () => ({
+      data: [{ id: 2, attributes: attributes('Unrelated petition about parks') }],
+      links: { next: null },
+    }),
+  })) as unknown as typeof fetch;
+
+  await expect(refreshPetitions()).rejects.toThrow();
+  expect(cache.set).not.toHaveBeenCalled();
+  expect(store.get('petitions:v3')).toBe(oldResult);
+});

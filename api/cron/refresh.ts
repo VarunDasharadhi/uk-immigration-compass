@@ -25,30 +25,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  const tasks: [string, () => Promise<unknown>][] = [
-    ['refreshPetitions', refreshPetitions],
-    ['refreshSponsorRegister', refreshSponsorRegister],
-    ['refreshAllHistoryBuckets', refreshAllHistoryBuckets],
-    ['explainNews', runExplanations],
-  ];
-  const results = await Promise.allSettled(tasks.map(([, refresh]) => refresh()));
   const failed: string[] = [];
-  const succeeded: Record<string, string> = {};
-  results.forEach((result, i) => {
-    const step = tasks[i][0];
-    if (result.status === 'rejected') {
-      failed.push(step);
-      console.error(`[Cron] ${step} failed:`, result.reason);
-      return;
-    }
-    if (step === 'explainNews') {
-      const value = result.value as { skipped?: unknown } | null | undefined;
-      if (value && typeof value === 'object' && value.skipped) return;
-    }
-    succeeded[step] = new Date().toISOString();
-  });
+  const successes: Record<string, string> = {};
 
-  if (Object.keys(succeeded).length > 0) {
+  async function recordSuccesses(updates: Record<string, string>): Promise<void> {
+    if (Object.keys(updates).length === 0) return;
+    Object.assign(successes, updates);
     try {
       const stored = await cache.getFresh(LAST_SUCCESS_KEY);
       let existing: Record<string, string> = {};
@@ -57,11 +39,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (typeof iso === 'string') existing[step] = iso;
         }
       }
-      await cache.set(LAST_SUCCESS_KEY, { ...existing, ...succeeded });
+      await cache.set(LAST_SUCCESS_KEY, { ...existing, ...successes });
     } catch (err) {
       console.error('[Cron] Failed to record last success:', err);
     }
   }
+
+  const coreTasks: [string, () => Promise<unknown>][] = [
+    ['refreshPetitions', refreshPetitions],
+    ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
+    ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
+  ];
+  const coreResults = await Promise.allSettled(coreTasks.map(([, refresh]) => refresh()));
+  const coreSuccesses: Record<string, string> = {};
+  coreResults.forEach((result, i) => {
+    const step = coreTasks[i][0];
+    if (result.status === 'rejected') {
+      failed.push(step);
+      console.error(`[Cron] ${step} failed:`, result.reason);
+      return;
+    }
+    coreSuccesses[step] = new Date().toISOString();
+  });
+  await recordSuccesses(coreSuccesses);
+
+  const explainSuccesses: Record<string, string> = {};
+  try {
+    const value = await runExplanations();
+    if (!(value && typeof value === 'object' && value.skipped)) {
+      explainSuccesses.explainNews = new Date().toISOString();
+    }
+  } catch (err) {
+    failed.push('explainNews');
+    console.error('[Cron] explainNews failed:', err);
+  }
+  await recordSuccesses(explainSuccesses);
 
   if (failed.length > 0) {
     return res.status(500).json({ ok: false, failed });

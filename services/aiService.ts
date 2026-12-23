@@ -87,55 +87,69 @@ export async function fetchRegisterCsvUrl(): Promise<string | null> {
 // fail silently on every cold start for no benefit. Exported so the nightly
 // refresh cycle can call it directly, mirroring refreshPetitions — that one is
 // small enough to cache, this one isn't.
-export async function refreshSponsorRegister(): Promise<void> {
+export interface RefreshOptions {
+  strict?: boolean;
+}
+
+async function loadSponsorRegister(): Promise<boolean> {
+  const csvUrl = await fetchRegisterCsvUrl();
+  if (!csvUrl) { console.error('[Register] CSV URL not found on gov.uk'); return false; }
+  console.log('[Register] Downloading from', csvUrl);
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 60_000);
+  let text: string;
   try {
-    const csvUrl = await fetchRegisterCsvUrl();
-    if (!csvUrl) { console.error('[Register] CSV URL not found on gov.uk'); return; }
-    console.log('[Register] Downloading from', csvUrl);
+    const resp = await fetch(csvUrl, { signal: ctrl.signal });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    text = await resp.text();
+  } finally {
+    clearTimeout(timer);
+  }
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 60_000);
-    let text: string;
-    try {
-      const resp = await fetch(csvUrl, { signal: ctrl.signal });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      text = await resp.text();
-    } finally {
-      clearTimeout(timer);
-    }
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (lines.length < 2) { console.error('[Register] CSV appears empty'); return false; }
 
-    const lines = text.split(/\r?\n/).filter(l => l.trim());
-    if (lines.length < 2) { console.error('[Register] CSV appears empty'); return; }
+  const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
+  const nameIdx = headers.findIndex(h => h.includes('organisation') || h === 'name');
+  const townIdx = headers.findIndex(h => h.includes('town') || h.includes('city'));
+  const typeIdx = headers.findIndex(h => h.includes('type') && h.includes('rating'));
+  const routeIdx = headers.findIndex(h => h.includes('route'));
 
-    const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
-    const nameIdx = headers.findIndex(h => h.includes('organisation') || h === 'name');
-    const townIdx = headers.findIndex(h => h.includes('town') || h.includes('city'));
-    const typeIdx = headers.findIndex(h => h.includes('type') && h.includes('rating'));
-    const routeIdx = headers.findIndex(h => h.includes('route'));
+  if (nameIdx === -1) { console.error('[Register] Name column not found. Headers:', headers.join(', ')); return false; }
 
-    if (nameIdx === -1) { console.error('[Register] Name column not found. Headers:', headers.join(', ')); return; }
+  workerRegister.length = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const row = parseCsvLine(lines[i]);
+    const name = row[nameIdx]?.trim();
+    if (!name) continue;
+    workerRegister.push({
+      name,
+      town: townIdx >= 0 ? row[townIdx]?.trim() ?? '' : '',
+      typeRating: typeIdx >= 0 ? row[typeIdx]?.trim() ?? '' : '',
+      route: routeIdx >= 0 ? row[routeIdx]?.trim() ?? '' : '',
+    });
+  }
+  registerVersion++;
+  console.log(`[Register] Loaded ${workerRegister.length} licensed sponsors`);
+  // The sidebar's added/removed list is derived from this register, so drop
+  // the shared copy and let the next request recompute it from fresh data.
+  recentChangesCache = null;
+  await invalidateRecentSponsorChanges();
+  return true;
+}
 
-    workerRegister.length = 0;
-    for (let i = 1; i < lines.length; i++) {
-      const row = parseCsvLine(lines[i]);
-      const name = row[nameIdx]?.trim();
-      if (!name) continue;
-      workerRegister.push({
-        name,
-        town: townIdx >= 0 ? row[townIdx]?.trim() ?? '' : '',
-        typeRating: typeIdx >= 0 ? row[typeIdx]?.trim() ?? '' : '',
-        route: routeIdx >= 0 ? row[routeIdx]?.trim() ?? '' : '',
-      });
-    }
-    registerVersion++;
-    console.log(`[Register] Loaded ${workerRegister.length} licensed sponsors`);
-    // The sidebar's added/removed list is derived from this register, so drop
-    // the shared copy and let the next request recompute it from fresh data.
-    recentChangesCache = null;
-    await invalidateRecentSponsorChanges();
+export async function refreshSponsorRegister(options: RefreshOptions = {}): Promise<void> {
+  const strict = options.strict === true;
+  let loaded: boolean;
+  try {
+    loaded = await loadSponsorRegister();
   } catch (err) {
     console.error('[Register] Failed to load:', err);
+    if (strict) throw err;
+    return;
   }
+  if (!loaded && strict) throw new Error('Sponsor register was not loaded');
 }
 
 // Substring check anchored to word boundaries, so "tesco" doesn't match inside
@@ -418,17 +432,17 @@ async function fetchPetitionsPage(url: string): Promise<{ items: { id: number; a
   }
 }
 
-async function fetchPetitionsForTerm(term: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; succeeded: boolean }> {
+async function fetchPetitionsForTerm(term: string): Promise<{ items: { id: number; attrs: ParliamentPetitionAttributes }[]; firstPageOk: boolean }> {
   const all: { id: number; attrs: ParliamentPetitionAttributes }[] = [];
-  let succeeded = false;
+  let firstPageOk = false;
   let url: string | null = `https://petition.parliament.uk/petitions.json?state=open&q=${encodeURIComponent(term)}`;
   for (let page = 0; url && page < PETITION_MAX_PAGES; page++) {
     const { items, next, ok } = await fetchPetitionsPage(url);
-    if (ok) succeeded = true;
+    if (page === 0) firstPageOk = ok;
     all.push(...items);
     url = next;
   }
-  return { items: all, succeeded };
+  return { items: all, firstPageOk };
 }
 
 function petitionStatus(attrs: ParliamentPetitionAttributes): string {
@@ -458,7 +472,7 @@ export async function refreshPetitions(): Promise<PetitionsResult> {
   // Terms are independent searches; fetching them concurrently keeps the
   // nightly cron's worst case at one page-timeout deep instead of five.
   const resultsPerTerm = await Promise.all(PETITION_SEARCH_TERMS.map(fetchPetitionsForTerm));
-  if (!resultsPerTerm.some(results => results.succeeded)) {
+  if (resultsPerTerm.some(results => !results.firstPageOk)) {
     throw new Error('Parliament petitions request failed');
   }
   for (const { items } of resultsPerTerm) {
@@ -481,6 +495,9 @@ export async function refreshPetitions(): Promise<PetitionsResult> {
     isActive: true,
     url: `https://petition.parliament.uk/petitions/${id}`,
   }));
+  if (petitions.length === 0) {
+    throw new Error('Parliament returned no relevant petitions');
+  }
 
   const signatureHistory = await recordSignatureSnapshot(petitions);
   const result: PetitionsResult = {
@@ -757,7 +774,7 @@ async function fetchBucketBatch(
 // first pass (this is someone's small side project, not a CDN built for bulk
 // scraping), so failures get a couple of gentler, lower-concurrency retries
 // before giving up.
-export async function refreshAllHistoryBuckets(): Promise<void> {
+async function refreshAllHistoryBucketsInternal(): Promise<{ missing: number; total: number }> {
   const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
   const prefixes: string[] = [];
   for (const a of letters) for (const b of letters) prefixes.push(a + b);
@@ -780,6 +797,22 @@ export async function refreshAllHistoryBuckets(): Promise<void> {
   await cache.setMany({ ...pendingWrites, [HISTORY_PRIMED_MARKER]: Date.now() });
   console.log('[SponsorHistory] Historical ledger reconciled');
   await rebuildRevokedRegisterIndex();
+  return { missing: toRetry.length, total: prefixes.length };
+}
+
+export async function refreshAllHistoryBuckets(options: RefreshOptions = {}): Promise<void> {
+  const strict = options.strict === true;
+  let result: { missing: number; total: number };
+  try {
+    result = await refreshAllHistoryBucketsInternal();
+  } catch (err) {
+    console.error('[SponsorHistory] Failed to refresh:', err);
+    if (strict) throw err;
+    return;
+  }
+  if (strict && result.missing > result.total * 0.1) {
+    throw new Error(`Historical ledger still missing ${result.missing} of ${result.total} buckets after retries`);
+  }
 }
 
 // Cold-start entry point: only re-primes if the ledger is missing or stale,

@@ -8,10 +8,13 @@ export const MAX_ITEMS_PER_RUN = 5;
 export const MAX_INPUT_CHARS = 80_000;
 export const MONTHLY_CALL_CAP = 40;
 export const EXPLAINED_KEY = 'news:explained:v1';
+export const TIME_BUDGET_MS = 100_000;
+export const MAX_ATTEMPTS = 2;
 
 export interface StoredExplanation {
   updatedAt: string;
   explanation: Explanation | null;
+  attempts?: number;
 }
 
 type StoredMap = Record<string, StoredExplanation>;
@@ -34,10 +37,12 @@ function toStoredMap(raw: unknown): StoredMap {
   for (const [url, entry] of Object.entries(value)) {
     if (!isRecord(entry) || typeof entry.updatedAt !== 'string') continue;
     const explanation = entry.explanation;
-    map[url] = {
+    const stored: StoredExplanation = {
       updatedAt: entry.updatedAt,
       explanation: isRecord(explanation) ? (explanation as unknown as Explanation) : null,
     };
+    if (typeof entry.attempts === 'number') stored.attempts = entry.attempts;
+    map[url] = stored;
   }
   return map;
 }
@@ -52,15 +57,44 @@ function logError(url: string, err: unknown): void {
   console.error(`[ExplainNews] ${url} failed: ${errorDetails(err)}`);
 }
 
-async function persist(map: StoredMap): Promise<void> {
+async function persist(map: StoredMap): Promise<boolean> {
   try {
-    await cache.set(EXPLAINED_KEY, map);
+    await cache.setStrict(EXPLAINED_KEY, map);
+    return true;
   } catch (err) {
     console.error(`[ExplainNews] Map write failed: ${errorDetails(err)}`);
+    return false;
   }
 }
 
+function nextAttempts(storedMap: StoredMap, item: { url: string; date: string }): number {
+  const entry = storedMap[item.url];
+  const previous =
+    entry && entry.updatedAt === item.date && typeof entry.attempts === 'number'
+      ? entry.attempts
+      : 0;
+  return previous + 1;
+}
+
+function recordAttemptFailure(
+  storedMap: StoredMap,
+  item: { url: string; date: string }
+): StoredMap {
+  return {
+    ...storedMap,
+    [item.url]: {
+      updatedAt: item.date,
+      explanation: null,
+      attempts: nextAttempts(storedMap, item),
+    },
+  };
+}
+
 export async function runExplanations(): Promise<{ explained: number; skipped: string | null }> {
+  const startedAt = Date.now();
+  if (process.env.VERCEL_ENV === 'preview') {
+    return { explained: 0, skipped: 'preview' };
+  }
   if (!process.env.ANTHROPIC_API_KEY) {
     return { explained: 0, skipped: 'no-key' };
   }
@@ -94,7 +128,8 @@ export async function runExplanations(): Promise<{ explained: number; skipped: s
   const pending = items
     .filter(item => {
       const entry = storedMap[item.url];
-      return !entry || entry.updatedAt !== item.date;
+      if (!entry || entry.updatedAt !== item.date) return true;
+      return typeof entry.attempts === 'number' && entry.attempts < MAX_ATTEMPTS;
     })
     .slice(0, MAX_ITEMS_PER_RUN);
 
@@ -103,17 +138,23 @@ export async function runExplanations(): Promise<{ explained: number; skipped: s
   let explained = 0;
 
   for (const item of pending) {
+    if (Date.now() - startedAt >= TIME_BUDGET_MS) {
+      return { explained, skipped: 'time-budget' };
+    }
+
     let documentText: string;
     try {
       documentText = await fetchDocumentText(item.url);
     } catch (err) {
       logError(item.url, err);
+      storedMap = recordAttemptFailure(storedMap, item);
+      if (!(await persist(storedMap))) return { explained, skipped: 'storage-error' };
       continue;
     }
 
     if (documentText.length > MAX_INPUT_CHARS) {
       storedMap = { ...storedMap, [item.url]: { updatedAt: item.date, explanation: null } };
-      await persist(storedMap);
+      if (!(await persist(storedMap))) return { explained, skipped: 'storage-error' };
       continue;
     }
 
@@ -140,6 +181,8 @@ export async function runExplanations(): Promise<{ explained: number; skipped: s
       if (isFatalExplainError(err)) {
         return { explained, skipped: 'api-error' };
       }
+      storedMap = recordAttemptFailure(storedMap, item);
+      if (!(await persist(storedMap))) return { explained, skipped: 'storage-error' };
       continue;
     }
 
@@ -148,7 +191,7 @@ export async function runExplanations(): Promise<{ explained: number; skipped: s
       [item.url]: { updatedAt: item.date, explanation },
     };
     if (explanation) explained++;
-    await persist(storedMap);
+    if (!(await persist(storedMap))) return { explained, skipped: 'storage-error' };
   }
 
   return { explained, skipped: null };

@@ -27,6 +27,7 @@ jest.mock('./cache.js', () => ({
   getRedisClient: (...args: any[]) => mockGetRedisClient(...args),
   getFresh: (...args: any[]) => mockGetFresh(...args),
   set: (...args: any[]) => mockSet(...args),
+  setStrict: (...args: any[]) => mockSet(...args),
 }));
 
 jest.mock('../services/apiClient', () => ({
@@ -160,6 +161,21 @@ function validReply(id: string) {
         }),
       },
     ],
+  };
+}
+
+function replyForRequest(request: any) {
+  const content = String(request.messages[0].content);
+  const match = content.match(/Official document (\S+) sets/);
+  return validReply(match ? match[1] : 'r1');
+}
+
+function storedNews() {
+  return {
+    'https://www.gov.uk/government/news/n1': {
+      updatedAt: NEWS_DATE_TWO,
+      explanation: null,
+    },
   };
 }
 
@@ -398,7 +414,12 @@ test('test_7_refusal_max_tokens_and_api_errors_leave_official_news_intact', asyn
   mockGetFresh.mockResolvedValue({});
   mockCreate.mockRejectedValue(new Error('network down'));
   await expect(runExplanations()).resolves.toEqual({ explained: 0, skipped: null });
-  expect(mockSet).not.toHaveBeenCalled();
+  const networkMap = mockSet.mock.calls[mockSet.mock.calls.length - 1][1];
+  expect(networkMap['https://www.gov.uk/rules/r1']).toEqual({
+    updatedAt: RULE_DATE_ONE,
+    explanation: null,
+    attempts: 1,
+  });
 
   mockGetFresh.mockResolvedValue(refusalMap);
   const official = await fetchNewsWithExplanations();
@@ -636,4 +657,236 @@ test('test_13_check_call_can_only_remove_points_and_failure_shows_nothing', asyn
 
   mockCheck.mockResolvedValueOnce({ stop_reason: 'refusal', content: [] });
   expect(await explainDocument('Rule r1', documentText('r1'))).toBeNull();
+});
+
+
+test('test_14_check_reply_fails_closed_and_schema_lists_sent_ids', async () => {
+  mockCreate.mockResolvedValue(validReply('r1'));
+  mockCheck.mockResolvedValueOnce({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: '{"drop":["c2"]}' }],
+  });
+  expect(await explainDocument('Rule r1', documentText('r1'))).toBeNull();
+
+  const checkRequest = mockCheck.mock.calls[0][0];
+  const schema = checkRequest.output_config.format.schema;
+  expect(schema.properties.drop.items).toEqual({ type: 'string', enum: ['c1'] });
+
+  mockCheck.mockResolvedValueOnce({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: '{"drop":["c1","not-sent"]}' }],
+  });
+  expect(await explainDocument('Rule r1', documentText('r1'))).toBeNull();
+
+  mockCheck.mockResolvedValueOnce({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: '{"drop":[]}' }],
+  });
+  expect((await explainDocument('Rule r1', documentText('r1')))?.whatChanges).toHaveLength(1);
+});
+
+test('test_15_quote_over_250_and_text_over_400_are_rejected', () => {
+  const longQuote = 'x'.repeat(251);
+  const source = `${longQuote} Official wording for applicants.`;
+  expect(
+    verifyExplanation(
+      {
+        what_changes: [{ text: 'The rule applies.', quote: longQuote }],
+        who_is_affected: [],
+        start_dates: [],
+      },
+      source
+    )
+  ).toBeNull();
+
+  const source2 = 'The fee is 1,000 pounds from March 2026 for all applicants.';
+  expect(
+    verifyExplanation(
+      {
+        what_changes: [{ text: 'a'.repeat(401), quote: source2 }],
+        who_is_affected: [],
+        start_dates: [],
+      },
+      source2
+    )
+  ).toBeNull();
+  expect(
+    verifyExplanation(
+      {
+        what_changes: [{ text: 'a'.repeat(400), quote: source2 }],
+        who_is_affected: [],
+        start_dates: [],
+      },
+      source2
+    )?.whatChanges
+  ).toHaveLength(1);
+});
+
+test('test_16_failed_document_fetch_is_retried_twice_then_left_without_blocking_others', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE), rule('r2', RULE_DATE_TWO)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: { 'rules/r2': `<p>${documentText('r2')}</p>` },
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+  mockRedis.incrby.mockResolvedValue(2);
+  mockCreate.mockImplementation(async (request: any) => replyForRequest(request));
+
+  expect(await runExplanations()).toEqual({ explained: 1, skipped: null });
+  const map1 = mockSet.mock.calls[mockSet.mock.calls.length - 1][1];
+  expect(map1['https://www.gov.uk/rules/r1']).toEqual({
+    updatedAt: RULE_DATE_ONE,
+    explanation: null,
+    attempts: 1,
+  });
+  expect(map1['https://www.gov.uk/rules/r2'].explanation).not.toBeNull();
+
+  mockGetFresh.mockResolvedValue(map1);
+  mockSet.mockClear();
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: null });
+  const map2 = mockSet.mock.calls[mockSet.mock.calls.length - 1][1];
+  expect(map2['https://www.gov.uk/rules/r1'].attempts).toBe(2);
+
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE), rule('r2', RULE_DATE_TWO), rule('r3', '2026-01-04T00:00:00Z')],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: {
+      'rules/r2': `<p>${documentText('r2')}</p>`,
+      'rules/r3': `<p>${documentText('r3')}</p>`,
+    },
+  });
+  mockGetFresh.mockResolvedValue(map2);
+  mockSet.mockClear();
+  mockCreate.mockClear();
+  expect(await runExplanations()).toEqual({ explained: 1, skipped: null });
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+  const urls = (global.fetch as jest.Mock).mock.calls.map(call => String(call[0]));
+  expect(urls.some(url => url.includes('/api/content/rules/r1'))).toBe(false);
+  expect(urls.some(url => url.includes('/api/content/rules/r3'))).toBe(true);
+});
+
+test('test_17_non_fatal_api_error_records_attempts_and_stops_after_two', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: documentPaths(['r1']),
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+  mockRedis.incrby.mockResolvedValue(2);
+  mockCreate.mockRejectedValue(Object.assign(new Error('server error'), { status: 500 }));
+
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: null });
+  const map1 = mockSet.mock.calls[mockSet.mock.calls.length - 1][1];
+  expect(map1['https://www.gov.uk/rules/r1']).toEqual({
+    updatedAt: RULE_DATE_ONE,
+    explanation: null,
+    attempts: 1,
+  });
+
+  mockGetFresh.mockResolvedValue(map1);
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: null });
+  const map2 = mockSet.mock.calls[mockSet.mock.calls.length - 1][1];
+  expect(map2['https://www.gov.uk/rules/r1'].attempts).toBe(2);
+
+  mockGetFresh.mockResolvedValue(map2);
+  mockSet.mockClear();
+  mockCreate.mockClear();
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: null });
+  expect(mockSet).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+});
+
+test('test_18_document_over_80000_characters_makes_no_call', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: { 'rules/r1': `<p>${'a'.repeat(80_001)}</p>` },
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: null });
+  expect(mockCreate).not.toHaveBeenCalled();
+  expect(mockRedis.incrby).not.toHaveBeenCalled();
+  const stored = mockSet.mock.calls[mockSet.mock.calls.length - 1][1];
+  expect(stored['https://www.gov.uk/rules/r1']).toEqual({
+    updatedAt: RULE_DATE_ONE,
+    explanation: null,
+  });
+});
+
+test('test_19_401_stops_the_run', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE), rule('r2', RULE_DATE_TWO)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: documentPaths(['r1', 'r2']),
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+  mockRedis.incrby.mockResolvedValue(2);
+  mockCreate.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { status: 401 }));
+
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: 'api-error' });
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+  expect(mockSet).not.toHaveBeenCalled();
+});
+
+test('test_20_counter_error_stops_the_run', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE), rule('r2', RULE_DATE_TWO)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: documentPaths(['r1', 'r2']),
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+  mockRedis.incrby.mockRejectedValue(new Error('counter down'));
+
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: 'counter-error' });
+  expect(mockCreate).not.toHaveBeenCalled();
+  expect(mockSet).not.toHaveBeenCalled();
+});
+
+test('test_21_persist_failure_stops_the_run', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_ONE), rule('r2', RULE_DATE_TWO)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: documentPaths(['r1', 'r2']),
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+  mockRedis.incrby.mockResolvedValue(2);
+  mockCreate.mockImplementation(async (request: any) => replyForRequest(request));
+  mockSet.mockRejectedValue(new Error('redis write down'));
+
+  expect(await runExplanations()).toEqual({ explained: 1, skipped: 'storage-error' });
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+});
+
+test('test_22_preview_skips_explanations', async () => {
+  process.env.VERCEL_ENV = 'preview';
+  expect(await runExplanations()).toEqual({ explained: 0, skipped: 'preview' });
+  expect(mockGetFresh).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+
+test('test_23_time_budget_stops_starting_new_documents', async () => {
+  installFetch({
+    rules: [rule('r1', RULE_DATE_TWO), rule('r2', RULE_DATE_ONE)],
+    news: [news('n1', NEWS_DATE_TWO)],
+    documents: documentPaths(['r1', 'r2']),
+  });
+  mockGetFresh.mockResolvedValue(storedNews());
+  mockRedis.incrby.mockResolvedValue(2);
+  let now = 1_000_000;
+  const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+  mockCreate.mockImplementation(async (request: any) => {
+    now += 100_000;
+    return replyForRequest(request);
+  });
+  try {
+    expect(await runExplanations()).toEqual({ explained: 1, skipped: 'time-budget' });
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    const urls = (global.fetch as jest.Mock).mock.calls.map(call => String(call[0]));
+    expect(urls.some(url => url.includes('/api/content/rules/r1'))).toBe(true);
+    expect(urls.some(url => url.includes('/api/content/rules/r2'))).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
 });

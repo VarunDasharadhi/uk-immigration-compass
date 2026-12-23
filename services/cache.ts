@@ -57,14 +57,18 @@ export function load(): void {
   }
 }
 
+function writeStore(): void {
+  if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const obj: Record<string, CacheEntry> = {};
+  for (const [key, entry] of store.entries()) {
+    obj[key] = entry;
+  }
+  fs.writeFileSync(CACHE_FILE, JSON.stringify(obj, null, 2), 'utf8');
+}
+
 function persist(): void {
   try {
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
-    const obj: Record<string, CacheEntry> = {};
-    for (const [key, entry] of store.entries()) {
-      obj[key] = entry;
-    }
-    fs.writeFileSync(CACHE_FILE, JSON.stringify(obj, null, 2), 'utf8');
+    writeStore();
   } catch (err) {
     console.error('[Cache] Failed to persist to disk:', err);
   }
@@ -120,6 +124,17 @@ export async function set(key: string, data: any): Promise<void> {
     }
   } else {
     persist();
+  }
+}
+
+export async function setStrict(key: string, data: any): Promise<void> {
+  const entry: CacheEntry = { data, savedAt: Date.now() };
+  store.set(key, entry);
+  if (isPreview) return;
+  if (redis) {
+    await redis.set(key, JSON.stringify(entry));
+  } else {
+    writeStore();
   }
 }
 
