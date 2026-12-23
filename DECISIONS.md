@@ -23,3 +23,7 @@ saying so rather than editing the old one.
 ## 2026-10-09
 
 - 2026-10-09: No paid domain; wait for the free eu.org delegation and keep vercel.app as the canonical URL. Why: the site earns no income yet, so recurring domain spend is not justified; the Cloudflare zone is re-added only after eu.org approves, because Cloudflare deletes zones whose nameservers are not set within four weeks.
+
+## 2026-12-23
+
+- 2026-12-23: News is paused, and the letter tool and new email sign-ups are switched off; preview deploys only read the shared cache. Why: keep the site to the parts that stay correct without weekly attention (sponsor checker, directory, petitions).

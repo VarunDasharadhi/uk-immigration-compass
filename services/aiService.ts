@@ -534,75 +534,6 @@ function searchRegisterCandidates(name: string, limit: number = 5): SponsorCandi
 
 // ─── mock data (fallback when no API key and no disk cache) ──────────────────
 
-const MOCK_UPDATES_TEXT = `|START|
-TITLE: Skilled Worker Salary Threshold Increase
-STATUS: Proposed
-DATE: April 2024
-CATEGORY: Work
-SUMMARY: The Skilled Worker route salary threshold is being reviewed for potential adjustments.
-DETAILS: The government has announced plans to review the minimum salary requirements for Skilled Worker visas to reflect current market conditions.
-IMPACT: May affect thousands of workers and employers sponsoring international talent.
-NEXT_STEPS: Check gov.uk for official announcement on implementation timeline.
-TIMELINE: Review to conclude by Q2 2024
-SEARCH_KEYWORDS: Skilled Worker, salary threshold, sponsorship
-SOURCE_URL: https://www.gov.uk/browse/visas-immigration
-|END|
-|START|
-TITLE: Graduate Route Extension Confirmed
-STATUS: Passed
-DATE: March 2024
-CATEGORY: Student
-SUMMARY: UK government extends the post-study work route for graduates.
-DETAILS: The Graduate Route allows international students to work in the UK for 2 years after completing their studies.
-IMPACT: Benefits thousands of international graduates seeking work experience in the UK.
-NEXT_STEPS: International students can apply for the Graduate Route on gov.uk.
-TIMELINE: Currently accepting applications
-SEARCH_KEYWORDS: Graduate Route, post-study work, international students
-SOURCE_URL: https://www.gov.uk/browse/visas-immigration
-|END|
-|START|
-TITLE: Family Visa Minimum Income Threshold Raised to £29,000
-STATUS: Passed
-DATE: April 2024
-CATEGORY: Family
-SUMMARY: The minimum income requirement for British citizens sponsoring a partner on a family visa has increased from £18,600 to £29,000.
-DETAILS: This change affects all new family visa applications. The government plans to further increase this to £34,500 and eventually £38,700 by early 2025.
-IMPACT: British citizens and settled persons bringing partners to the UK face significantly higher financial barriers.
-NEXT_STEPS: Affected families should seek immigration advice.
-TIMELINE: Effective 11 April 2024; further increases planned for late 2024 and early 2025
-SEARCH_KEYWORDS: family visa, minimum income, partner visa, spouse visa
-SOURCE_URL: https://www.gov.uk/government/collections/family-migration-guidance
-|END|
-|START|
-TITLE: Care Workers Barred from Bringing Dependents
-STATUS: Passed
-DATE: March 2024
-CATEGORY: Work
-SUMMARY: Overseas care workers can no longer bring dependants under the Health and Care Worker visa.
-DETAILS: This change aims to reduce net migration. Care workers must now apply under the Skilled Worker route if they wish to bring family members.
-IMPACT: Thousands of care workers must choose between working in the UK alone or not at all.
-NEXT_STEPS: Employers must update recruitment policies and advise prospective hires accordingly.
-TIMELINE: Effective 11 March 2024
-SEARCH_KEYWORDS: Health and Care visa, care workers, dependents, social care
-SOURCE_URL: https://www.gov.uk/government/collections/health-and-care-worker-visa-guidance
-|END|`;
-
-const MOCK: {
-  updates: UpdatesResponse;
-  sponsorNews: SponsorNewsItem[];
-} = {
-  updates: {
-    items: parseUpdatesText(MOCK_UPDATES_TEXT),
-    sources: [],
-  },
-  sponsorNews: [
-    { title: 'CloudTech Solutions', date: '2024-04-20', summary: 'Recently added to Skilled Worker sponsor register', changeType: 'added' },
-    { title: 'Global Staff Services', date: '2024-04-15', summary: 'License revoked due to compliance violations', changeType: 'revoked' },
-  ],
-};
-
-// ─── prompts ─────────────────────────────────────────────────────────────────
-
 const UPDATE_ITEM_FORMAT = `|START|
 TITLE: [Short punchy headline]
 STATUS: [Active | Passed | Proposed | Discussion]
@@ -963,18 +894,13 @@ export async function refreshSponsorNews(): Promise<SponsorNewsItem[]> {
 
 // ─── public getters (serve from cache; refresh once if cold) ─────────────────
 
+// News is paused: the feed getters return nothing. Stored items are left as they are.
 export async function getUpdates(): Promise<UpdatesResponse> {
-  const cached = await cache.get('updates');
-  if (cached && Array.isArray(cached.items)) return cached;
   return { items: [], sources: [] };
 }
 
-// Full past-year archive for the "browse old updates" page — unlike
-// getUpdates() this has no per-category cap, so it's the complete history
-// rather than the balanced homepage sample.
 export async function getUpdatesArchive(): Promise<NewsItem[]> {
-  const archive: NewsItem[] = (await cache.get('updates-archive')) || [];
-  return archive.length > 0 ? archive : MOCK.updates.items;
+  return [];
 }
 
 // Parliament's petitions API is public and needs no API key, unlike the other
@@ -988,8 +914,7 @@ export async function getPetitions(): Promise<PetitionsResult> {
 }
 
 export async function getSponsorNews(): Promise<SponsorNewsItem[]> {
-  const cached = await cache.get('sponsor-news');
-  return cached || [];
+  return [];
 }
 
 // --- recent register movements (newest adds and removals from the ledger) ---

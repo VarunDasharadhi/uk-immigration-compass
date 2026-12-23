@@ -53,7 +53,7 @@ export const PrivacyPolicy: React.FC = () => {
             alert emails. For each address we still hold the address, the sign-up date,
             whether it was confirmed and a random code used in the email links, stored with
             our database provider, Upstash. Our email provider, Resend, was given the address
-            to send the confirmation email. To have it removed, use the unsubscribe link in an
+            to send the confirmation and any alert emails. To have it removed, use the unsubscribe link in an
             email from us, or email developerworld.net@gmail.com.
           </p>
         </Section>
