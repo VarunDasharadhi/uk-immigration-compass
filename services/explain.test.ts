@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 const mockCreate = jest.fn();
 const mockAnthropic = jest.fn();
+const mockCheck = jest.fn();
 
 jest.mock('@anthropic-ai/sdk', () => {
   class AuthenticationError extends Error {}
@@ -51,7 +52,7 @@ jest.mock('../data/sample-explanations.json', () => ({
   },
 }));
 
-import { explainDocument, PROMPT, verifyExplanation } from './explain';
+import { CHECK_PROMPT, explainDocument, PROMPT, verifyExplanation } from './explain';
 import { runExplanations } from './explainNews';
 import { fetchNewsWithExplanations } from './newsWithExplanations';
 import { fetchDocumentText } from './govukText';
@@ -63,7 +64,7 @@ const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
 
 const mockRedis = {
-  incr: jest.fn(),
+  incrby: jest.fn(),
   expire: jest.fn(),
 };
 
@@ -167,12 +168,18 @@ beforeEach(() => {
   mockCreate.mockReset();
   mockAnthropic.mockReset().mockImplementation((config: any) => ({
     config,
-    messages: { create: mockCreate },
+    messages: {
+      create: (request: any) => (request.system === CHECK_PROMPT ? mockCheck(request) : mockCreate(request)),
+    },
   }));
+  mockCheck.mockReset().mockResolvedValue({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text: '{"drop":[]}' }],
+  });
   mockGetRedisClient.mockReset().mockReturnValue(mockRedis);
   mockGetFresh.mockReset().mockResolvedValue({});
   mockSet.mockReset().mockResolvedValue(undefined);
-  mockRedis.incr.mockReset();
+  mockRedis.incrby.mockReset();
   mockRedis.expire.mockReset().mockResolvedValue(1);
   process.env.ANTHROPIC_API_KEY = 'test-key';
   delete process.env.VERCEL_ENV;
@@ -304,7 +311,7 @@ test('test_5_per_run_cap_and_monthly_cap_stop_api_calls', async () => {
     ]),
   });
   let counter = 0;
-  mockRedis.incr.mockImplementation(async () => ++counter);
+  mockRedis.incrby.mockImplementation(async () => (counter += 2));
   mockCreate.mockImplementation(async (request: any) => {
     const content = String(request.messages[0].content);
     const match = content.match(/Official document (\S+) sets/);
@@ -319,7 +326,7 @@ test('test_5_per_run_cap_and_monthly_cap_stop_api_calls', async () => {
   mockCreate.mockClear();
   mockSet.mockClear();
   mockGetFresh.mockResolvedValue({});
-  mockRedis.incr.mockReset().mockResolvedValue(41);
+  mockRedis.incrby.mockReset().mockResolvedValue(42);
   const capped = await runExplanations();
   expect(capped).toEqual({ explained: 0, skipped: 'monthly-cap' });
   expect(mockCreate).not.toHaveBeenCalled();
@@ -346,7 +353,7 @@ test('test_6_unchanged_items_are_not_called_again_and_changed_ones_are', async (
       explanation: null,
     },
   });
-  mockRedis.incr.mockResolvedValue(1);
+  mockRedis.incrby.mockResolvedValue(2);
   mockCreate.mockResolvedValue(validReply('n1'));
 
   const result = await runExplanations();
@@ -368,7 +375,7 @@ test('test_7_refusal_max_tokens_and_api_errors_leave_official_news_intact', asyn
     news: [news('n1', NEWS_DATE_ONE)],
     documents: documentPaths(['r1', 'n1']),
   });
-  mockRedis.incr.mockResolvedValue(1);
+  mockRedis.incrby.mockResolvedValue(1);
 
   mockCreate.mockResolvedValueOnce({ stop_reason: 'refusal', content: [] });
   mockGetFresh.mockResolvedValue({});
@@ -413,7 +420,7 @@ test('test_8_request_shape_uses_model_schema_maxRetries_zero_and_no_sampling_con
       explanation: null,
     },
   });
-  mockRedis.incr.mockResolvedValue(1);
+  mockRedis.incrby.mockResolvedValue(2);
   mockCreate.mockResolvedValue(validReply('r1'));
 
   await runExplanations();
@@ -618,4 +625,15 @@ test('test_2_number_words_and_digits_match_and_wrong_words_drop', () => {
     source
   );
   expect(result?.whatChanges.map(p => p.text)).toEqual(['The wait goes from 5 to 10 years.']);
+});
+
+test('test_13_check_call_can_only_remove_points_and_failure_shows_nothing', async () => {
+  mockCreate.mockResolvedValue(validReply('r1'));
+  expect((await explainDocument('Rule r1', documentText('r1')))?.whatChanges).toHaveLength(1);
+
+  mockCheck.mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"drop":["c1"]}' }] });
+  expect(await explainDocument('Rule r1', documentText('r1'))).toBeNull();
+
+  mockCheck.mockResolvedValueOnce({ stop_reason: 'refusal', content: [] });
+  expect(await explainDocument('Rule r1', documentText('r1'))).toBeNull();
 });

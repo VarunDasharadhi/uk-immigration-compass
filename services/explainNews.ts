@@ -119,8 +119,9 @@ export async function runExplanations(): Promise<{ explained: number; skipped: s
 
     let callCount: number;
     try {
-      callCount = Number(await redis.incr(counterKey));
-      if (callCount === 1) {
+      // Each document uses up to two calls: the draft and the check.
+      callCount = Number(await redis.incrby(counterKey, 2));
+      if (callCount === 2) {
         await redis.expire(counterKey, 40 * 24 * 60 * 60);
       }
     } catch (err) {

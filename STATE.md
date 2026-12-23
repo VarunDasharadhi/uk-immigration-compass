@@ -9,13 +9,17 @@ deleting it. Never describe uncommitted work here, `git status` covers that live
 
 ## What this is
 
-UK Immigration Compass: tracks UK immigration sponsorship policy changes, with a sponsor-license
-checker and a browsable, industry-filterable sponsor directory. React 18 + Vite + TypeScript
-frontend, Express (`server.js`) locally, Vercel functions (`api/`) in production. AI calls go
-through OpenRouter (`google/gemini-2.5-flash`). No Firebase or GCP dependency despite the leftover
+UK Immigration Compass: official GOV.UK immigration news and rule changes, a sponsor-license
+checker, a browsable, industry-filterable sponsor directory and Parliament petitions. React 18 + Vite + TypeScript
+frontend, Express (`server.js`) locally, Vercel functions (`api/`) in production. The only AI is
+the optional nightly Claude summary (`services/explain.ts`), off unless `ANTHROPIC_API_KEY` is set. No Firebase or GCP dependency despite the leftover
 `firebase.json`, that path was removed. Has its own GitHub remote, `main` branch.
 
 ## Where the code stands
+
+From 2026-12-23: news is read from GOV.UK with no AI; the letter tool and new email sign-ups are
+off; no digest is sent (the email alerts notes below are history); previews only read the shared
+cache; `/api/health` shows when each nightly step last succeeded.
 
 `origin/main` includes the reviewed archive indexing fix `cbd22d4` and its deployment
 checkpoint (2026-09-24). The 2026-09-13 baseline recorded per-page view analytics, the

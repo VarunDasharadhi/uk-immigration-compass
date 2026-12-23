@@ -28,3 +28,4 @@ saying so rather than editing the old one.
 
 - 2026-12-23: News is paused, and the letter tool and new email sign-ups are switched off; preview deploys only read the shared cache. Why: keep the site to the parts that stay correct without weekly attention (sponsor checker, directory, petitions).
 - 2026-12-23: News returns as official GOV.UK items shown word for word (Immigration Rules changes and news), with no AI, storage or nightly job; this replaces the pause above. Why: Varun asked for working, precise news.
+- 2026-12-23: Claude may add labelled plain English summaries on top of GOV.UK items, nightly only, each point quoting the source, with call caps; it stays off until the site has its own key. Why: Varun asked for the Anthropic API in place of Gemini.

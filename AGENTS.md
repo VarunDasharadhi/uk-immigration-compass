@@ -6,7 +6,7 @@ authoritative and self-contained; don't assume the reader has also seen `CLAUDE.
 
 ## What this is
 
-UK Immigration Compass: tracks UK immigration sponsorship policy changes and provides a sponsor-license checker and browsable sponsor directory. Public-facing product, live in production.
+UK Immigration Compass: official GOV.UK immigration news, a sponsor-license checker, a browsable sponsor directory and Parliament petitions. Public-facing product, live in production.
 
 ## Session start
 
@@ -20,7 +20,7 @@ unexpected happens: `C:\Users\varun\.agents\PROTOCOL.md`.
 
 ## Stack and run commands
 
-React 18 + Vite + TypeScript frontend. Express (`server.js`) serves it locally; Vercel functions (`api/`) serve it in production. AI calls go through OpenRouter (`google/gemini-2.5-flash`). Not Firebase or GCP: `firebase.json` is unused and Firebase Hosting was removed (see `.github/workflows`).
+React 18 + Vite + TypeScript frontend. Express (`server.js`) serves it locally; Vercel functions (`api/`) serve it in production. The only AI is the optional nightly Claude summary of GOV.UK documents (`services/explain.ts`), off unless `ANTHROPIC_API_KEY` is set. Not Firebase or GCP: `firebase.json` is unused and Firebase Hosting was removed (see `.github/workflows`).
 
 Commands: `npm install`, `npm run dev`, `npm test`, `npm run type-check`, `npm run lint`.
 
