@@ -262,12 +262,15 @@ describe('news sources', () => {
     }) as unknown as typeof fetch;
 
     const docs = await listDocuments({ since: '2026-03-05' });
-    expect(docs[0].title).toContain('HC 1691');
+    const listedHc1491 = docs.find(doc => doc.title.includes('HC 1491'));
+    const listedHc1691 = docs.find(doc => doc.title.includes('HC 1691'));
+    expect(listedHc1491).toBeDefined();
+    expect(listedHc1691).toBeDefined();
+    expect(docs[0].title).toContain('HC 1491');
     const sameDay = docs.find(doc => doc.title === 'Same day news');
     expect(sameDay).toBeDefined();
-    expect(docs.indexOf(docs[0])).toBeLessThan(docs.indexOf(sameDay!));
+    expect(docs.indexOf(listedHc1691!)).toBeLessThan(docs.indexOf(sameDay!));
     expect(docs.some(doc => doc.title === 'Old news')).toBe(false);
-    expect(docs.some(doc => doc.title.includes('HC 1491'))).toBe(false);
     expect(docs.some(doc => doc.title === 'Budget 2026 document')).toBe(true);
     expect(EXTRA_DOCUMENTS).toHaveLength(1);
     expect(calls.filter(url => url.startsWith('https://www.gov.uk/api/search.json'))).toHaveLength(1);

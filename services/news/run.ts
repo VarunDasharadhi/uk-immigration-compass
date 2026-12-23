@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as cache from '../cache.js';
+import { resetBackupReadCount } from './backup.js';
 import { normalizeCategory } from '../../utils/newsParsing.js';
 import type { Draft } from './card.js';
 import { checkerChain, writerChain } from './chains.js';
@@ -265,6 +266,53 @@ function newestPublished(card: StoredCard): string {
   return newest;
 }
 
+function dateOnOrAfter(value: string, since: string): boolean {
+  const date = typeof value === 'string' ? value.trim() : '';
+  if (!date) return false;
+  if (/^\d{4}$/.test(date)) return `${date}-12-31` >= since;
+  if (/^\d{4}-\d{2}$/.test(date)) {
+    const [year, month] = date.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return (
+      `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}` >=
+      since
+    );
+  }
+  return date >= since;
+}
+
+function cardStillInWindow(card: StoredCard, since: string): boolean {
+  if (newestPublished(card) >= since) return true;
+  for (const date of Array.isArray(card.dates) ? card.dates : []) {
+    if (date && dateOnOrAfter(date.date, since)) return true;
+  }
+  for (const source of Array.isArray(card.sources) ? card.sources : []) {
+    const ruleDates = Array.isArray(source?.ruleDates) ? source.ruleDates : [];
+    for (const date of ruleDates) {
+      if (dateOnOrAfter(date, since)) return true;
+    }
+  }
+  return false;
+}
+
+function unitStartDate(unit: ChangeUnit): string | null {
+  const start = officialStart(unit);
+  if (start) return start.date;
+  const dates = Array.isArray(unit.ruleDates)
+    ? unit.ruleDates.filter(date => typeof date === 'string' && date)
+    : [];
+  if (dates.length === 0) return null;
+  return dates.reduce((newest, date) => (date > newest ? date : newest));
+}
+
+function unitsInWindow(doc: OfficialDoc, units: ChangeUnit[], since: string): ChangeUnit[] {
+  if (doc.kind !== 'rules' || doc.published >= since) return units;
+  return units.filter(unit => {
+    const start = unitStartDate(unit);
+    return start !== null && start >= since;
+  });
+}
+
 function compareCardsNewestFirst(left: StoredCard, right: StoredCard): number {
   const leftDate = newestPublished(left);
   const rightDate = newestPublished(right);
@@ -454,7 +502,8 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
       let units = fetched.get(docUrl);
       if (!units) {
         try {
-          units = await deps.fetchUnits(docForSource(source, state));
+          const sourceDoc = docForSource(source, state);
+          units = unitsInWindow(sourceDoc, await deps.fetchUnits(sourceDoc), since);
         } catch (err) {
           console.error('[NewsRun] Source fetch failed:', err);
           return null;
@@ -553,7 +602,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
   );
 
   const finish = async (skipped: string | null): Promise<RunCounts> => {
-    store.cards = store.cards.filter(card => newestPublished(card) >= since);
+    store.cards = store.cards.filter(card => cardStillInWindow(card, since));
     if (!(await persist())) {
       return { ...counts, skipped: 'storage-error' };
     }
@@ -585,6 +634,8 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
       counts.held += 1;
       continue;
     }
+
+    units = unitsInWindow(doc, units, since);
 
     let stopDoc = false;
     for (const unit of units) {
@@ -825,6 +876,7 @@ export async function processDocuments(options: ProcessOptions): Promise<RunCoun
 }
 
 export async function runNews(): Promise<RunCounts> {
+  resetBackupReadCount();
   const empty = (skipped: string | null): RunCounts => ({
     added: 0,
     merged: 0,

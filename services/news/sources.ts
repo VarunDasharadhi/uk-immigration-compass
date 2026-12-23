@@ -1,5 +1,6 @@
 import type { ChangeUnit, DocKind, OfficialDoc } from './types.js';
 import { htmlToPlainText } from '../govukText.js';
+import { readPageText } from './backup.js';
 
 const GOVUK_BASE = 'https://www.gov.uk';
 const API_CONTENT_BASE = `${GOVUK_BASE}/api/content`;
@@ -254,14 +255,28 @@ async function fetchNewsSince(since: string): Promise<OfficialDoc[]> {
   return all;
 }
 
-export async function listDocuments(options: { since: string }): Promise<OfficialDoc[]> {
+function monthsBefore(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const total = year * 12 + (month - 1) - months;
+  const targetYear = Math.floor(total / 12);
+  const targetMonth = (total % 12) + 1;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  const targetDay = Math.min(day, lastDay);
+  return `${targetYear}-${pad2(targetMonth)}-${pad2(targetDay)}`;
+}
+
+export async function listDocuments(options: {
+  since: string;
+  rulesSince?: string;
+}): Promise<OfficialDoc[]> {
   const since = options.since;
+  const rulesSince = options.rulesSince ?? monthsBefore(since, 12);
   const [news, rules] = await Promise.all([
     fetchNewsSince(since),
     fetchJson(RULES_COLLECTION_URL).then(parseRulesList),
   ]);
-  const docs = [...news, ...rules, ...EXTRA_DOCUMENTS].filter(
-    doc => doc.published >= since
+  const docs = [...news, ...rules, ...EXTRA_DOCUMENTS].filter(doc =>
+    doc.kind === 'rules' ? doc.published >= rulesSince : doc.published >= since
   );
   docs.sort((a, b) => {
     if (a.published !== b.published) return a.published < b.published ? -1 : 1;
@@ -697,6 +712,35 @@ async function fetchAttachmentBody(url: string): Promise<string> {
   return parseContentPayload(payload).body;
 }
 
+function absoluteGovukUrl(url: string): string {
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  return `${GOVUK_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
+function firstPdfAttachmentUrl(page: ContentPage): string | null {
+  for (const attachment of page.attachments) {
+    const url = attachmentUrl(attachment);
+    if (!url) continue;
+    const absolute = absoluteGovukUrl(url);
+    try {
+      if (new URL(absolute).pathname.toLowerCase().endsWith('.pdf')) return absolute;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function backupUnit(doc: OfficialDoc, page: ContentPage): Promise<ChangeUnit | null> {
+  const target = firstPdfAttachmentUrl(page) ?? doc.url;
+  const backup = await readPageText(target);
+  if (!backup) return null;
+  const body = backup.trim();
+  if (!body) return null;
+  const text = [doc.description.trim(), body].filter(Boolean).join('\n\n');
+  return makeUnit(doc, doc.url, doc.title, text, '', []);
+}
+
 export async function fetchUnits(doc: OfficialDoc): Promise<ChangeUnit[]> {
   const pagePayload = await fetchJson(apiContentUrl(doc.url));
   const page = parseContentPayload(pagePayload);
@@ -725,6 +769,8 @@ export async function fetchUnits(doc: OfficialDoc): Promise<ChangeUnit[]> {
       !cleanText(statementHtml) &&
       !cleanText(memorandumHtml)
     ) {
+      const backup = await backupUnit(doc, page);
+      if (backup) return [backup];
       throw new Error('GOV.UK document had no body text');
     }
 
@@ -738,16 +784,26 @@ export async function fetchUnits(doc: OfficialDoc): Promise<ChangeUnit[]> {
     if (attachment && attachmentUrl(attachment)) {
       const url = attachmentUrl(attachment) as string;
       const body = await fetchAttachmentBody(url);
-      if (!cleanText(body)) throw new Error('GOV.UK document had no body text');
-      const absoluteUrl = url.startsWith('http')
-        ? url
-        : `${GOVUK_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+      if (!cleanText(body)) {
+        const backup = await backupUnit(doc, page);
+        if (backup) return [backup];
+        throw new Error('GOV.UK document had no body text');
+      }
+      const absoluteUrl = absoluteGovukUrl(url);
       return splitBudget(doc, absoluteUrl, body);
     }
-    if (!cleanText(page.body)) throw new Error('GOV.UK document had no body text');
+    if (!cleanText(page.body)) {
+      const backup = await backupUnit(doc, page);
+      if (backup) return [backup];
+      throw new Error('GOV.UK document had no body text');
+    }
     return splitBudget(doc, doc.url, page.body);
   }
 
-  if (!cleanText(page.body)) throw new Error('GOV.UK document had no body text');
+  if (!cleanText(page.body)) {
+    const backup = await backupUnit(doc, page);
+    if (backup) return [backup];
+    throw new Error('GOV.UK document had no body text');
+  }
   return wholePage(doc, page.body);
 }
