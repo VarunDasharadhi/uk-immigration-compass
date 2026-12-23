@@ -532,8 +532,6 @@ function searchRegisterCandidates(name: string, limit: number = 5): SponsorCandi
   return result;
 }
 
-// ─── mock data (fallback when no API key and no disk cache) ──────────────────
-
 const UPDATE_ITEM_FORMAT = `|START|
 TITLE: [Short punchy headline]
 STATUS: [Active | Passed | Proposed | Discussion]
@@ -1507,7 +1505,7 @@ export function initCache(): void {
   ensureSponsorDataLoaded().catch(err => console.error('[Register] Background load failed:', err));
 
   if (!getApiKey()) {
-    console.log('[Cache] No API key — skipping AI-backed feed warm-up; mock data will be used for updates/petitions/news');
+    console.log('[Cache] No API key, skipping feed warm-up');
   } else if (!process.env.KV_REST_API_URL) {
     // On Vercel, the midnight cron job + Redis handle cache refresh; skip warm-up to avoid extra API calls.
     // On local/Render (no KV_REST_API_URL), warm up any feeds not yet in the disk cache.
