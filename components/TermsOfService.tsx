@@ -24,10 +24,10 @@ export const TermsOfService: React.FC = () => {
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-lg shadow-slate-200/50 dark:shadow-black/30 border border-slate-200 dark:border-slate-700 p-6 md:p-10">
         <Section title="What this site is">
           <p>
-            UK Immigration Compass is a free, non-profit information tool covering UK
-            sponsor licensing and immigration-related petitions. There is no charge to use
-            it, no account required, and nothing to buy. By using the site, you agree to
-            these terms.
+            UK Immigration Compass is a free, non-profit information tool covering news
+            copied from GOV.UK, UK sponsor licensing and immigration-related petitions.
+            There is no charge to use it, no account required, and nothing to buy. By using
+            the site, you agree to these terms.
           </p>
         </Section>
 
@@ -43,8 +43,9 @@ export const TermsOfService: React.FC = () => {
 
         <Section title="Accuracy of information">
           <p>
-            We pull sponsor data from the official GOV.UK register and petition data from UK
-            Parliament's official API, refreshed automatically on a regular schedule. Even so,
+            We pull news and Immigration Rules changes from GOV.UK, sponsor data from the
+            official GOV.UK register and petition data from UK Parliament's official API,
+            refreshed automatically on a regular schedule. Even so,
             official registers change, our refresh can lag behind the source, and errors are
             possible. We make no guarantee that any information on this site is
             complete, current, or error-free at the moment you view it.

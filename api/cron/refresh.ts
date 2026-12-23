@@ -37,5 +37,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (failed.length > 0) {
     return res.status(500).json({ ok: false, failed });
   }
-  return res.json({ ok: true, ts: new Date().toISOString(), news: 'paused' });
+  return res.json({ ok: true, ts: new Date().toISOString() });
 }

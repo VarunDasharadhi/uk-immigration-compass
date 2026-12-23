@@ -251,7 +251,7 @@ test('test_3_confirm_and_unsubscribe_routes', async () => {
   }
 });
 
-test('test_4_nightly_job_paused_news', async () => {
+test('test_4_nightly_job_refreshes_feeds', async () => {
   freshModules();
   silentConsole();
   const refreshPetitions = jest.fn().mockResolvedValue({});
@@ -269,7 +269,7 @@ test('test_4_nightly_job_paused_news', async () => {
   await handler({ headers: { authorization: 'Bearer test-secret' } } as any, res as any);
   expect(res.status).not.toHaveBeenCalledWith(500);
   const body = res.json.mock.calls[0][0];
-  expect(body).toEqual({ ok: true, ts: expect.any(String), news: 'paused' });
+  expect(body).toEqual({ ok: true, ts: expect.any(String) });
   expect(refreshPetitions).toHaveBeenCalledTimes(1);
   expect(refreshSponsorRegister).toHaveBeenCalledTimes(1);
   expect(refreshAllHistoryBuckets).toHaveBeenCalledTimes(1);
@@ -302,7 +302,7 @@ test('test_5_nightly_job_no_digest', async () => {
   const handler = (await import('../api/cron/refresh.js')).default;
   const res = mockRes();
   await handler({ headers: { authorization: 'Bearer test-secret' } } as any, res as any);
-  expect(res.json.mock.calls[0][0]).toEqual({ ok: true, ts: expect.any(String), news: 'paused' });
+  expect(res.json.mock.calls[0][0]).toEqual({ ok: true, ts: expect.any(String) });
   expect(sendDigestIfDue).not.toHaveBeenCalled();
   expect(fetchSpy).not.toHaveBeenCalled();
 });

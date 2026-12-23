@@ -1,6 +1,6 @@
 import React from 'react';
 import { Newspaper } from 'lucide-react';
-import { NewsPaused } from './NewsPaused';
+import { OfficialNews } from './OfficialNews';
 import { Reveal } from './Reveal';
 import { SectionMotif } from './SectionMotif';
 
@@ -9,11 +9,11 @@ export const NewsDashboard: React.FC = () => {
     <div className="max-w-[1600px] mx-auto p-4 md:p-8">
       <Reveal className="relative isolate mb-8">
         <SectionMotif icon={Newspaper} className="-top-10 right-0 w-44 h-44 text-slate-900/[0.05] dark:text-slate-400/10 -rotate-12" />
-        <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">News</h2>
+        <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">News from GOV.UK</h2>
       </Reveal>
 
       <Reveal>
-        <NewsPaused />
+        <OfficialNews />
       </Reveal>
 
       {/* Common questions: helps people (and search engines) find each tool */}
@@ -44,8 +44,8 @@ export const NewsDashboard: React.FC = () => {
                 Where can I find the latest UK immigration rule changes?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Our news is paused. The last update was on 30 November 2026. For
-                current rules, check GOV.UK.
+                The News page lists the latest Immigration Rules changes and official news,
+                copied from GOV.UK with links to the originals.
               </p>
             </details>
             <details className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 p-4">

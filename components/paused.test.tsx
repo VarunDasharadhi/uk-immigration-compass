@@ -19,6 +19,11 @@ jest.mock('@vercel/analytics', () => ({
 
 jest.mock('../services/apiClient', () => ({
   apiClient: {
+    fetchOfficialNews: jest.fn().mockResolvedValue({
+      news: [],
+      rules: [],
+      checkedAt: '2026-12-23T12:00:00.000Z',
+    }),
     fetchSponsorChanges: jest.fn().mockResolvedValue([]),
     fetchSponsorDirectory: jest.fn().mockResolvedValue({
       total: 0,
@@ -133,15 +138,18 @@ test('test_1_no_page_says_daily', async () => {
   }
 });
 
-test('test_2_paused_notice_shows_date', async () => {
+test('test_2_official_news_pages', async () => {
   const news = await renderAt('/');
-  expect(screen.getByRole('heading', { name: 'News is paused' })).toBeInTheDocument();
-  expect(news.container.textContent || '').toContain('Last updated: 30 November 2026.');
+  expect(screen.getByRole('heading', { name: 'News from GOV.UK' })).toBeInTheDocument();
+  expect(news.container.textContent || '').not.toMatch(/news is paused/i);
   cleanup();
 
   const archive = await renderAt('/updates/archive');
-  expect(screen.getByRole('heading', { name: 'News is paused' })).toBeInTheDocument();
-  expect(archive.container.textContent || '').toContain('Last updated: 30 November 2026.');
+  expect(screen.getByRole('heading', { name: 'Official News' })).toBeInTheDocument();
+  expect(archive.container.textContent || '').toContain(
+    'Immigration news and rule changes from GOV.UK.'
+  );
+  expect(archive.container.textContent || '').not.toMatch(/news is paused/i);
 });
 
 test('test_3_no_status_cards_or_feed_fetch', async () => {

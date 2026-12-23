@@ -1,17 +1,18 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import * as aiService from '../services/aiService.js';
+import { fetchOfficialNews } from '../services/govuk.js';
 
-// Allow up to 60s for the AI call; Vercel Pro required for > 10s
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 30 };
+
+const UNAVAILABLE_MESSAGE = 'We could not reach GOV.UK just now. Please try again shortly.';
 
 export default async function handler(_req: VercelRequest, res: VercelResponse) {
   try {
-    const data = await aiService.getUpdates();
-    // CDN caches for 24h; serves stale while revalidating for 7d
-    res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate=604800');
+    const data = await fetchOfficialNews();
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
     res.status(200).json(data);
   } catch (err) {
     console.error('[/api/updates]', err);
-    res.status(500).json({ error: 'Something went wrong fetching updates.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(502).json({ error: UNAVAILABLE_MESSAGE });
   }
 }

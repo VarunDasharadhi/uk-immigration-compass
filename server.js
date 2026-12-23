@@ -14,6 +14,7 @@ import compression from 'compression';
 import * as aiService from './services/aiService.js';
 import * as companiesHouse from './services/companiesHouse.js';
 import * as alerts from './services/alerts.js';
+import * as govuk from './services/govuk.js';
 import { queryDirectory, isValidIndustryId } from './services/sponsorDirectory.js';
 
 const serverFile = fileURLToPath(import.meta.url);
@@ -53,11 +54,13 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/updates', async (_req, res) => {
   try {
-    const data = await aiService.getUpdates();
-    res.json(data);
+    const data = await govuk.fetchOfficialNews();
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
+    res.status(200).json(data);
   } catch (err) {
     console.error('[/api/updates]', err);
-    res.status(500).json({ error: 'Something went wrong fetching updates.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(502).json({ error: 'We could not reach GOV.UK just now. Please try again shortly.' });
   }
 });
 

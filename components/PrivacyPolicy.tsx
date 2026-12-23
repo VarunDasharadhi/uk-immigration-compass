@@ -77,9 +77,10 @@ export const PrivacyPolicy: React.FC = () => {
         <Section title="Data sources">
           <p>
             Sponsor licence information comes from the official GOV.UK register of licensed
-            sponsors. Petition data comes from UK Parliament's official petitions API. Both are
-            public datasets, refreshed automatically; we don't add any personal data from
-            visitors into these sources.
+            sponsors. Petition data comes from UK Parliament's official petitions API. News and
+            Immigration Rules changes are read from GOV.UK when you open the page. Your browser
+            asks our server, not GOV.UK. These are public datasets; we don't add any personal
+            data from visitors into these sources.
           </p>
         </Section>
 

@@ -19,7 +19,7 @@ const FAQ_SCHEMA = {
       name: 'Where can I find the latest UK immigration rule changes?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'Our news is paused. The last update was on 30 November 2026. For current rules, check GOV.UK.',
+        text: 'The News page lists the latest Immigration Rules changes and official news, copied from GOV.UK with links to the originals.',
       },
     },
     {

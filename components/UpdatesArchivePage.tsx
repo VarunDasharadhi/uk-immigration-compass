@@ -5,14 +5,14 @@ import { ArrowLeft, Archive } from 'lucide-react';
 import { AnimatedBackground } from './AnimatedBackground';
 import { PageHero } from './PageHero';
 import { ArchiveArt } from './bandArt';
-import { NewsPaused } from './NewsPaused';
+import { OfficialNews } from './OfficialNews';
 import { setPageMeta } from '../utils/seo';
 
 export const UpdatesArchivePage: React.FC = () => {
   useEffect(() => {
     setPageMeta(
-      'UK Immigration Updates Archive',
-      'Our news is paused. Last updated 30 November 2026.',
+      'Official News',
+      'Immigration news and rule changes from GOV.UK.',
       '/updates/archive'
     );
   }, []);
@@ -39,14 +39,14 @@ export const UpdatesArchivePage: React.FC = () => {
 
       <PageHero
         icon={Archive}
-        title="Update Archive"
-        description="Our news is paused."
+        title="Official News"
+        description="Immigration news and rule changes from GOV.UK."
         headingLevel="h1"
         art={<ArchiveArt />}
       />
 
       <div className="relative z-10 max-w-[1600px] mx-auto p-4 md:p-8">
-        <NewsPaused />
+        <OfficialNews showAll />
       </div>
     </div>
   );

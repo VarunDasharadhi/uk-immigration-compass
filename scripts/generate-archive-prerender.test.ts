@@ -5,10 +5,8 @@ import { join, resolve } from 'node:path';
 
 const SCRIPT_PATH = resolve(process.cwd(), 'scripts', 'generate-archive-prerender.mjs');
 const ARCHIVE_URL = 'https://uk-immigration-compass.vercel.app/updates/archive';
-const ARCHIVE_TITLE = 'UK Immigration Updates Archive | UK Immigration Compass';
-const ARCHIVE_DESCRIPTION = 'Our news is paused. Last updated 30 November 2026.';
-const NEWS_PAUSED_TEXT =
-  'Last updated: 30 November 2026. We are not adding new items, so check GOV.UK for the current rules.';
+const ARCHIVE_TITLE = 'Official Immigration News | UK Immigration Compass';
+const ARCHIVE_DESCRIPTION = 'Immigration news and rule changes from GOV.UK.';
 
 const TEMPLATE = `<!doctype html>
 <html lang="en-GB">
@@ -68,7 +66,7 @@ function jsonLdFrom(html: string): Record<string, any> {
 }
 
 describe('archive prerender generator', () => {
-  it('writes the paused archive page from index.html and leaves the sitemap alone', () => {
+  it('writes the official news archive page from index.html and leaves the sitemap alone', () => {
     const root = mkdtempSync(join(tmpdir(), 'uk-archive-prerender-'));
     try {
       const distDir = join(root, 'dist');
@@ -100,10 +98,9 @@ describe('archive prerender generator', () => {
       expect(html).not.toContain('ItemList');
 
       expect((html.match(/<h1\b/gi) || []).length).toBe(1);
-      expect(html).toContain('Update Archive');
-      expect(html).toContain('Our news is paused.');
-      expect(html).toContain('News is paused');
-      expect(html).toContain(NEWS_PAUSED_TEXT);
+      expect(html).toContain('Official Immigration News');
+      expect(html).toContain('Immigration news and rule changes from GOV.UK.');
+      expect(html).not.toMatch(/paused/i);
       for (const [href, label] of GOV_LINKS) {
         expect(html).toContain(
           `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`

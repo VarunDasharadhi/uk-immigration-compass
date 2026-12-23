@@ -159,3 +159,23 @@ export interface SponsorDirectoryResponse {
   // as Unknown.
   mapGeneratedAt: string;
 }
+
+export interface OfficialNewsItem {
+  title: string;
+  summary: string;
+  date: string;
+  url: string;
+  type: string;
+}
+
+export interface OfficialRuleItem {
+  title: string;
+  date: string;
+  url: string;
+}
+
+export interface OfficialNews {
+  news: OfficialNewsItem[];
+  rules: OfficialRuleItem[];
+  checkedAt: string;
+}

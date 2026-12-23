@@ -50,7 +50,7 @@ const NAV_ITEMS: NavItemConfig[] = [
     tab: Tab.NEWS,
     icon: Newspaper,
     label: 'News',
-    ariaLabel: 'View the news notice',
+    ariaLabel: 'View official immigration news',
   },
   {
     tab: Tab.SPONSORS,
@@ -230,11 +230,12 @@ const Header: FC<HeaderProps> = ({ activeTab, onTabChange }) => {
   );
 };
 
-interface HeroSectionProps {
-  onExploreClick: () => void;
-}
+const HeroSection: FC = () => {
+  const scrollToFeed = () => {
+    const feed = document.getElementById('feed-start');
+    feed?.scrollIntoView?.({ behavior: 'smooth' });
+  };
 
-const HeroSection: FC<HeroSectionProps> = ({ onExploreClick }) => {
   return (
     <section
       className="relative overflow-hidden bg-slate-900 dark:bg-slate-950 pb-20 z-[1]"
@@ -251,7 +252,7 @@ const HeroSection: FC<HeroSectionProps> = ({ onExploreClick }) => {
         <Reveal className="max-w-4xl">
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-bold tracking-wider mb-8 backdrop-blur-sm">
-            NEWS PAUSED
+            OFFICIAL SOURCES
           </div>
 
           {/* Heading */}
@@ -264,16 +265,16 @@ const HeroSection: FC<HeroSectionProps> = ({ onExploreClick }) => {
 
           {/* Description */}
           <p className="text-xl md:text-2xl text-slate-300 mb-10 leading-relaxed max-w-3xl font-light">
-            Check whether an employer holds a sponsor licence and follow immigration petitions. Our news is paused.
+            Read the latest Immigration Rules changes from GOV.UK, check whether an employer holds a sponsor licence and follow immigration petitions.
           </p>
 
           {/* CTA Button */}
           <button
-            onClick={onExploreClick}
+            onClick={scrollToFeed}
             className="group bg-blue-700 hover:bg-blue-600 text-white pl-8 pr-6 py-4 rounded-xl font-semibold transition-all shadow-xl shadow-blue-500/30 hover:shadow-blue-600/30 hover:-translate-y-0.5 flex items-center gap-3"
-            aria-label="Check a sponsor"
+            aria-label="See the latest news"
           >
-            Check a sponsor
+            See the latest news
             <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </button>
         </Reveal>
@@ -401,7 +402,7 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
           </div>
           <p className="text-slate-400 text-sm leading-relaxed max-w-md">
             We believe clear information is a right. UK Immigration Compass brings
-            official government data on sponsor licences and petitions to
+            official government news, sponsor licence and petition data to
             applicants, students, and families, free of charge.
           </p>
           {KOFI_URL && (
@@ -469,7 +470,7 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
           </h3>
           <ul className="space-y-3 text-sm text-slate-400">
             <li className="flex items-center gap-2">
-              <ArrowRight className="w-3 h-3 text-slate-600" /> Sponsor and petition data
+              <ArrowRight className="w-3 h-3 text-slate-600" /> News, sponsor and petition data
               from official sources
             </li>
             <li>
@@ -575,9 +576,9 @@ const MainApp: FC = () => {
   // own search topic. The index.html defaults cover the News feed.
   const pageMeta: Record<Tab, { title: string; description: string }> = {
     [Tab.NEWS]: {
-      title: 'UK Immigration News (paused)',
+      title: 'UK Immigration News from GOV.UK',
       description:
-        'Our UK immigration news is paused. Last updated 30 November 2026. Check GOV.UK for current rules.',
+        'Immigration Rules changes and official news from GOV.UK, with links to the originals.',
     },
     [Tab.SPONSORS]: {
       title: 'UK Sponsor Licence Checker',
@@ -621,10 +622,6 @@ const MainApp: FC = () => {
     return CONTENT_MAP[activeTab] || NewsDashboard;
   }, [activeTab]);
 
-  const handleExploreClick = useCallback(() => {
-    setActiveTab(Tab.SPONSORS);
-  }, []);
-
   const handleFooterNavigate = useCallback((tab: Tab) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -666,7 +663,7 @@ const MainApp: FC = () => {
 
       {/* Hero Section (Only shows on News Tab) */}
       {activeTab === Tab.NEWS && (
-        <HeroSection onExploreClick={handleExploreClick} />
+        <HeroSection />
       )}
 
       {/* Main Content */}
