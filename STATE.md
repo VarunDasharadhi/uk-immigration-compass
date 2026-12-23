@@ -74,8 +74,8 @@ narrative. `docs/journal/2026-09-13.md` preserves the earlier checkpoint, and
   pending request unless the zone resolves. Cloudflare free zone re-created 24 Nov 2026 (the
   first was auto-deleted 9 Oct): nameservers suzanne.ns.cloudflare.com and yew.ns.cloudflare.com
   (same pair as September), records DNS only: A @ 76.76.21.21 and CNAME www cname.vercel-dns.com.
-  Cloudflare deletes zones not activated within about four weeks, so expect a deletion notice
-  around 22 Dec 2026; re-adding is free and gives the same nameservers. Vercel lists the two
+  Cloudflare removed that zone on 22 Dec 2026, as expected; EU.org has still not approved the
+  domain. Add the zone again only after EU.org approves (decision of 9 October). Vercel lists the two
   eu.org entries as misconfigured until delegation; the live site at
   uk-immigration-compass.vercel.app is unaffected. Staying free: no paid domain. Do not file a
   duplicate EU.org request. When EU.org approves, update SITE_URL/canonicals/sitemap/robots in
