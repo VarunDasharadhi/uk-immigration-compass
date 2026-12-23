@@ -102,11 +102,31 @@ function monthsIn(text: string): string[] {
   });
 }
 
+const QUOTE_JOIN = /\[\s*(?:\.\.\.|\u2026)\s*\]/;
+
+function dropTrailingPunctuation(part: string): string {
+  return part.replace(/[.,;:]$/, '');
+}
+
+function quoteParts(quote: string): string[] | null {
+  if (typeof quote !== 'string') return null;
+  const rawParts = quote.split(QUOTE_JOIN);
+  if (rawParts.length > 2) return null;
+  const parts: string[] = [];
+  for (const raw of rawParts) {
+    const normalised = normalise(raw);
+    if (normalised.length < 15 || normalised.length > 320) return null;
+    const lookedUp = dropTrailingPunctuation(normalised);
+    if (!lookedUp) return null;
+    parts.push(lookedUp);
+  }
+  return parts;
+}
+
 function validQuote(quote: string, sources: string[]): boolean {
-  if (typeof quote !== 'string') return false;
-  const normalised = normalise(quote);
-  if (normalised.length < 15 || normalised.length > 320) return false;
-  return sources.some(source => source.includes(normalised));
+  const parts = quoteParts(quote);
+  if (!parts) return false;
+  return parts.every(part => sources.some(source => source.includes(part)));
 }
 
 function checkPointText(text: string, quote: string, maxLength: number): string | null {
@@ -482,10 +502,19 @@ function buildNextSteps(
         ? ruleSource.ruleDates.filter(date => parseDateValue(date) !== null)
         : [];
     if (ruleDates.length > 0) {
-      const first = earliestDate(ruleDates) as string;
-      const sorted = [...ruleDates].sort((left, right) => dateSortKey(left).localeCompare(dateSortKey(right)));
+      const sorted = [...new Set(ruleDates)].sort((left, right) =>
+        dateSortKey(left).localeCompare(dateSortKey(right))
+      );
+      const first = sorted[0];
       const last = sorted[sorted.length - 1];
-      base = `Starts on various dates from ${formatLongDate(first)} to ${formatLongDate(last)}; see the official page.`;
+      if (dateArrived(last, today)) {
+        base =
+          sorted.length === 1
+            ? `In force since ${formatLongDate(first)}.`
+            : `In force. The changes started on various dates from ${formatLongDate(first)} to ${formatLongDate(last)}.`;
+      } else {
+        base = `Starts on various dates from ${formatLongDate(first)} to ${formatLongDate(last)}; see the official page.`;
+      }
     } else {
       base = 'See the official page for dates.';
     }

@@ -379,3 +379,44 @@ test('test_8_official_only_card_is_complete_news_item', () => {
   expect(typeof item.parsedDate).toBe('number');
   expect(Array.isArray(item.officialSources)).toBe(true);
 });
+
+test('test_3_joined_quote_and_extra_full_stop_checks', () => {
+  const sources = [
+    'The fee is 1000 pounds for all workers.',
+    'The rule starts on 5 March 2026 for all applicants',
+  ];
+  const draft: Draft = {
+    headline: {
+      text: 'The fee is 1000 pounds for all workers.',
+      quote: 'The fee is 1000 pounds for all workers.',
+    },
+    whatChanges: [
+      {
+        text: 'The fee is 1000 pounds and the rule starts on 5 March 2026.',
+        quote:
+          'The fee is 1000 pounds for all workers. [...] The rule starts on 5 March 2026 for all applicants',
+      },
+      {
+        text: 'The rule starts on 5 March 2026 for all applicants.',
+        quote: 'The rule starts on 5 March 2026 for all applicants.',
+      },
+      {
+        text: 'The fee is 1000 pounds and the rule starts on 5 March 2026.',
+        quote:
+          'The fee is 1000 pounds for all workers. [...] This second half is not in any official source.',
+      },
+    ],
+    whoIsAffected: [],
+    dates: [],
+    category: 'Work',
+  };
+
+  const result = checkDraft(draft, sources, '2026-03-05');
+  expect(result.whatChanges).toHaveLength(2);
+  expect(result.whatChanges[0].text).toBe(
+    'The fee is 1000 pounds and the rule starts on 5 March 2026.'
+  );
+  expect(result.whatChanges[1].text).toBe(
+    'The rule starts on 5 March 2026 for all applicants.'
+  );
+});
