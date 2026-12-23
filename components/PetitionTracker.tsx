@@ -221,7 +221,7 @@ export const PetitionTracker: React.FC = () => {
                 </span>
                 Trending Right Now
             </h3>
-            <span className="text-sm text-slate-500 dark:text-slate-400 hidden sm:block">Updated daily from UK Parliament data</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400 hidden sm:block">From UK Parliament data</span>
         </div>
 
         {loading ? (

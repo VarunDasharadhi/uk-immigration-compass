@@ -156,8 +156,8 @@ export const SponsorChecker: React.FC = () => {
     <div>
       <PageHero
         icon={Building2}
-        title="Sponsor Checker & Updates"
-        description="Check whether an employer holds a valid UK sponsor licence, and keep up with the latest Home Office compliance news."
+        title="Sponsor Checker"
+        description="Check whether an employer holds a valid UK sponsor licence and browse the official register of licensed sponsors."
         art={<SponsorsArt />}
       >
       {/* Check / Browse toggle */}

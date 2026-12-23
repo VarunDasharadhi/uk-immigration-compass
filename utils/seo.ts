@@ -19,7 +19,7 @@ const FAQ_SCHEMA = {
       name: 'Where can I find the latest UK immigration rule changes?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'The Latest Updates feed tracks Home Office announcements, visa policy changes and parliamentary debates as they happen, with the impact and timeline spelled out for each update.',
+        text: 'Our news is paused. The last update was on 30 November 2026. For current rules, check GOV.UK.',
       },
     },
     {
@@ -27,7 +27,7 @@ const FAQ_SCHEMA = {
       name: 'What does leave to remain mean?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'It means permission to stay in the UK for a limited time. Paste any Home Office letter into the Legal Jargon Buster and terms like this will be explained in plain English.',
+        text: 'It means permission to stay in the UK for a limited time.',
       },
     },
     {

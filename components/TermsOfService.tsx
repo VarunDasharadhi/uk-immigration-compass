@@ -18,25 +18,24 @@ export const TermsOfService: React.FC = () => {
         <h1 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mb-4">
           Terms of Use
         </h1>
-        <p className="text-slate-500 dark:text-slate-400">Last updated 6 September 2026</p>
+        <p className="text-slate-500 dark:text-slate-400">Last updated 23 December 2026</p>
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-lg shadow-slate-200/50 dark:shadow-black/30 border border-slate-200 dark:border-slate-700 p-6 md:p-10">
         <Section title="What this site is">
           <p>
             UK Immigration Compass is a free, non-profit information tool covering UK
-            sponsor licensing, immigration-related petitions, and immigration news. There is
-            no charge to use it, no account required, and nothing to buy. By using the site,
-            you agree to these terms.
+            sponsor licensing and immigration-related petitions. There is no charge to use
+            it, no account required, and nothing to buy. By using the site, you agree to
+            these terms.
           </p>
         </Section>
 
         <Section title="Not legal advice">
           <p>
             Nothing on this site is legal advice, and using it does not create any advisor or
-            representative relationship. The letter simplifier uses AI to rewrite text in
-            plain English and can get things wrong. Sponsor status, petition figures, and news
-            summaries are provided for general information only. Always confirm anything that
+            representative relationship. Sponsor status and petition figures are provided for
+            general information only. Always confirm anything that
             matters to your case, application, or visa directly with the GOV.UK website, UK
             Parliament, or a qualified immigration solicitor before relying on it.
           </p>
@@ -46,8 +45,8 @@ export const TermsOfService: React.FC = () => {
           <p>
             We pull sponsor data from the official GOV.UK register and petition data from UK
             Parliament's official API, refreshed automatically on a regular schedule. Even so,
-            official registers change, our refresh can lag behind the source by up to a day,
-            and errors are possible. We make no guarantee that any information on this site is
+            official registers change, our refresh can lag behind the source, and errors are
+            possible. We make no guarantee that any information on this site is
             complete, current, or error-free at the moment you view it.
           </p>
         </Section>

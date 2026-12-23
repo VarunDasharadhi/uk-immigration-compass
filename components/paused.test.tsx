@@ -1,0 +1,210 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { BrowserRouter } from 'react-router-dom';
+import { ThemeProvider } from '../contexts/ThemeContext';
+import App from '../App';
+
+jest.mock('@vercel/analytics/react', () => ({
+  Analytics: () => null,
+  track: jest.fn(),
+}));
+
+jest.mock('@vercel/analytics', () => ({
+  pageview: jest.fn(),
+  track: jest.fn(),
+}));
+
+jest.mock('../services/apiClient', () => ({
+  apiClient: {
+    fetchSponsorChanges: jest.fn().mockResolvedValue([]),
+    fetchSponsorDirectory: jest.fn().mockResolvedValue({
+      total: 0,
+      page: 1,
+      pageSize: 24,
+      items: [],
+      industries: [],
+      routes: [],
+      mapGeneratedAt: null,
+    }),
+    fetchSponsorNews: jest.fn().mockResolvedValue([]),
+    fetchPetitions: jest.fn().mockResolvedValue({
+      petitions: [],
+      sources: [],
+      signatureHistory: [],
+    }),
+    checkSponsor: jest.fn(),
+    lookupCompany: jest.fn(),
+  },
+}));
+
+const fetchMock = jest.fn();
+
+async function renderAt(path: string) {
+  window.history.replaceState(null, '', path);
+  let result: ReturnType<typeof render> | undefined;
+  await act(async () => {
+    result = render(
+      <ThemeProvider>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </ThemeProvider>
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  return result as ReturnType<typeof render>;
+}
+
+function renderPrerenderOutput() {
+  const root = mkdtempSync(join(tmpdir(), 'paused-prerender-'));
+  const distDir = join(root, 'dist');
+  mkdirSync(distDir, { recursive: true });
+  writeFileSync(
+    join(distDir, 'index.html'),
+    readFileSync(resolve(process.cwd(), 'index.html'), 'utf8'),
+    'utf8'
+  );
+  const result = spawnSync(
+    process.execPath,
+    [resolve(process.cwd(), 'scripts', 'generate-archive-prerender.mjs')],
+    {
+      cwd: process.cwd(),
+      env: { ...process.env, ARCHIVE_PRERENDER_DIST_DIR: distDir },
+      encoding: 'utf8',
+    }
+  );
+  expect(result.status).toBe(0);
+  const output = readFileSync(join(distDir, 'updates', 'archive', 'index.html'), 'utf8');
+  return {
+    output,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  fetchMock.mockReset();
+  fetchMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({}),
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  window.history.replaceState(null, '', '/');
+});
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
+
+test('test_1_no_page_says_daily', async () => {
+  for (const path of [
+    '/',
+    '/#/sponsors',
+    '/#/petitions',
+    '/#/jargon-buster',
+    '/#/privacy',
+    '/#/terms',
+  ]) {
+    const { container } = await renderAt(path);
+    expect(container.textContent || '').not.toMatch(/daily/i);
+    cleanup();
+  }
+
+  const archive = await renderAt('/updates/archive');
+  expect(archive.container.textContent || '').not.toMatch(/daily/i);
+  cleanup();
+
+  for (const file of ['index.html', 'metadata.json', 'public/sitemap.xml']) {
+    const contents = readFileSync(resolve(process.cwd(), file), 'utf8');
+    expect(contents).not.toMatch(/daily/i);
+  }
+
+  const prerender = renderPrerenderOutput();
+  try {
+    expect(prerender.output).not.toMatch(/daily/i);
+  } finally {
+    prerender.cleanup();
+  }
+});
+
+test('test_2_paused_notice_shows_date', async () => {
+  const news = await renderAt('/');
+  expect(screen.getByRole('heading', { name: 'News is paused' })).toBeInTheDocument();
+  expect(news.container.textContent || '').toContain('Last updated: 30 November 2026.');
+  cleanup();
+
+  const archive = await renderAt('/updates/archive');
+  expect(screen.getByRole('heading', { name: 'News is paused' })).toBeInTheDocument();
+  expect(archive.container.textContent || '').toContain('Last updated: 30 November 2026.');
+});
+
+test('test_3_no_status_cards_or_feed_fetch', async () => {
+  const news = await renderAt('/');
+  const newsText = news.container.textContent || '';
+  expect(newsText).not.toContain('Proposed');
+  expect(newsText).not.toContain('Active');
+  expect(newsText).not.toContain('Passed');
+  expect(fetchMock.mock.calls.map(call => String(call[0])).join(' ')).not.toMatch(/\/api\/updates/);
+  cleanup();
+
+  fetchMock.mockClear();
+  const archive = await renderAt('/updates/archive');
+  const archiveText = archive.container.textContent || '';
+  expect(archiveText).not.toContain('Proposed');
+  expect(archiveText).not.toContain('Active');
+  expect(archiveText).not.toContain('Passed');
+  expect(fetchMock.mock.calls.map(call => String(call[0])).join(' ')).not.toMatch(/\/api\/updates/);
+  cleanup();
+
+  const prerender = renderPrerenderOutput();
+  try {
+    expect(prerender.output).not.toContain('Proposed');
+    expect(prerender.output).not.toContain('Active');
+    expect(prerender.output).not.toContain('Passed');
+  } finally {
+    prerender.cleanup();
+  }
+});
+
+test('test_4_letter_page_switched_off', async () => {
+  fetchMock.mockClear();
+  const { container } = await renderAt('/#/jargon-buster');
+  expect(screen.getByRole('heading', { name: 'Legal Jargon Buster' })).toBeInTheDocument();
+  expect(container.textContent || '').toContain('This tool is switched off.');
+  expect(
+    container.textContent || ''
+  ).toContain('The letter tool is switched off. To get help with a letter, find a regulated immigration adviser on GOV.UK.');
+  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.querySelector('input')).toBeNull();
+
+  const link = screen.getByRole('link', { name: 'find a regulated immigration adviser' });
+  expect(link).toHaveAttribute('href', 'https://www.gov.uk/find-an-immigration-adviser');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('test_5_no_email_input_on_news', async () => {
+  const { container } = await renderAt('/');
+  expect(container.querySelector('input[type="email"]')).toBeNull();
+  expect(container.querySelector('input')).toBeNull();
+  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.textContent || '').not.toMatch(/Email alerts/i);
+});
+
+test('test_6_privacy_says_earlier_addresses_held', async () => {
+  const { container } = await renderAt('/#/privacy');
+  const text = container.textContent || '';
+  expect(text).toContain('New email sign-ups are closed.');
+  expect(text).toContain('If you signed up for email alerts before, we still hold your email address.');
+  expect(text).toContain('We are not sending any alert emails.');
+  expect(text).not.toMatch(/we do not collect names, emails/i);
+  expect(text).not.toMatch(/none is collected/i);
+  expect(text).not.toMatch(/No selling or sharing of personal data/i);
+});

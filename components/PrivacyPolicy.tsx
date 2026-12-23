@@ -18,38 +18,50 @@ export const PrivacyPolicy: React.FC = () => {
         <h1 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mb-4">
           Privacy Policy
         </h1>
-        <p className="text-slate-500 dark:text-slate-400">Last updated 6 September 2026</p>
+        <p className="text-slate-500 dark:text-slate-400">Last updated 23 December 2026</p>
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-lg shadow-slate-200/50 dark:shadow-black/30 border border-slate-200 dark:border-slate-700 p-6 md:p-10">
         <Section title="The short version">
           <p>
-            UK Immigration Compass is a free, non-profit information tool. There is no account
-            to create, no login, and we do not collect names, emails, or any personal profile
-            of visitors. We do not sell data, because we do not have any to sell.
+            UK Immigration Compass is a free, non-profit information tool. There are no
+            accounts and no logins. New email sign-ups are closed. If you signed up for email
+            alerts before, we still hold your email address. We do not sell data.
           </p>
         </Section>
 
         <Section title="What we collect">
           <p>
             <strong>Anonymous usage analytics.</strong> We use Vercel Web Analytics to see
-            aggregate traffic, such as how many people visited and which pages are popular.
-            It does not use cookies and does not track you individually across sites.
+            totals, such as how many people visited, which pages are popular, clicks on
+            Donate and whether a sponsor search found a match. It does not use cookies and
+            does not track you across sites.
           </p>
           <p>
-            <strong>IP address, briefly, for abuse prevention.</strong> When you use the sponsor
-            checker or the letter simplifier, your IP address is used for a few seconds to
-            enforce a rate limit (a cap on how many requests one visitor can make per minute),
-            so the service stays available and isn't abused. It is not stored against your
-            identity, not logged for tracking, and not used for anything else.
+            <strong>IP address, to prevent abuse.</strong> When you use the sponsor checker or
+            the sponsor directory, your IP address is kept in our database for a few minutes
+            to limit how many requests one visitor can make. Our host, Vercel, also keeps
+            standard server logs.
           </p>
           <p>
-            <strong>Text you submit to the simplifier tool.</strong> If you paste a letter or
-            document into the "Legal Jargon Buster," that text is sent to an AI provider to
-            generate a plain English summary. It is processed to produce your result and is
-            not stored by us afterwards. Avoid pasting anything you consider sensitive, such
-            as a full name, case reference number, or address, if you'd rather not send it to
-            a third-party AI service at all.
+            <strong>Company names you search for.</strong> They are saved in our database so
+            results load faster, without your name or IP address, and are sent to Companies
+            House to look up the company. Do not type personal details into the search box.
+          </p>
+          <p>
+            <strong>Email addresses from earlier sign-ups.</strong> We are not sending any
+            alert emails. For each address we still hold the address, the sign-up date,
+            whether it was confirmed and a random code used in the email links, stored with
+            our database provider, Upstash. Our email provider, Resend, was given the address
+            to send the confirmation email. To have it removed, use the unsubscribe link in an
+            email from us, or email developerworld.net@gmail.com.
+          </p>
+        </Section>
+
+        <Section title="The letter tool">
+          <p>
+            It is switched off, so this site no longer takes letters or sends text to an AI
+            service.
           </p>
         </Section>
 
@@ -57,7 +69,7 @@ export const PrivacyPolicy: React.FC = () => {
           <ul className="list-disc pl-5 space-y-2">
             <li>No account creation, passwords, or user profiles</li>
             <li>No cookies used for tracking or advertising</li>
-            <li>No selling or sharing of personal data, because none is collected</li>
+            <li>No selling of personal data</li>
             <li>No ads on the site</li>
           </ul>
         </Section>

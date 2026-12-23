@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, FC } from 'react';
 import { createPortal } from 'react-dom';
-import { Routes, Route, useNavigate } from 'react-router-dom';
+import { Routes, Route } from 'react-router-dom';
 import { Analytics, track } from '@vercel/analytics/react';
 import {
   Newspaper,
@@ -49,8 +49,8 @@ const NAV_ITEMS: NavItemConfig[] = [
   {
     tab: Tab.NEWS,
     icon: Newspaper,
-    label: 'News & Updates',
-    ariaLabel: 'View latest immigration news and updates',
+    label: 'News',
+    ariaLabel: 'View the news notice',
   },
   {
     tab: Tab.SPONSORS,
@@ -251,11 +251,7 @@ const HeroSection: FC<HeroSectionProps> = ({ onExploreClick }) => {
         <Reveal className="max-w-4xl">
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-bold tracking-wider mb-8 backdrop-blur-sm">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
-            </span>
-            LIVE PARLIAMENTARY TRACKER
+            NEWS PAUSED
           </div>
 
           {/* Heading */}
@@ -268,18 +264,16 @@ const HeroSection: FC<HeroSectionProps> = ({ onExploreClick }) => {
 
           {/* Description */}
           <p className="text-xl md:text-2xl text-slate-300 mb-10 leading-relaxed max-w-3xl font-light">
-            We watch government bills, visa rule changes, and parliamentary
-            debates around the clock. Then we translate the legal jargon into
-            plain English, so you always know where you stand.
+            Check whether an employer holds a sponsor licence and follow immigration petitions. Our news is paused.
           </p>
 
           {/* CTA Button */}
           <button
             onClick={onExploreClick}
             className="group bg-blue-700 hover:bg-blue-600 text-white pl-8 pr-6 py-4 rounded-xl font-semibold transition-all shadow-xl shadow-blue-500/30 hover:shadow-blue-600/30 hover:-translate-y-0.5 flex items-center gap-3"
-            aria-label="See the latest updates"
+            aria-label="Check a sponsor"
           >
-            See What's Changed
+            Check a sponsor
             <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </button>
         </Reveal>
@@ -406,8 +400,8 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
             </span>
           </div>
           <p className="text-slate-400 text-sm leading-relaxed max-w-md">
-            We believe clear information is a right. UK Immigration Compass takes
-            official government data and turns it into clear, simple guidance for
+            We believe clear information is a right. UK Immigration Compass brings
+            official government data on sponsor licences and petitions to
             applicants, students, and families, free of charge.
           </p>
           {KOFI_URL && (
@@ -430,7 +424,7 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
           </h3>
           <ul className="space-y-3 text-sm text-slate-400">
             {([
-              ['News & Updates', Tab.NEWS],
+              ['News', Tab.NEWS],
               ['Sponsor Checker', Tab.SPONSORS],
               ['Petitions', Tab.PETITIONS],
               ['Jargon Buster', Tab.SIMPLIFIER],
@@ -475,7 +469,7 @@ const Footer: FC<FooterProps> = ({ onNavigate }) => {
           </h3>
           <ul className="space-y-3 text-sm text-slate-400">
             <li className="flex items-center gap-2">
-              <ArrowRight className="w-3 h-3 text-slate-600" /> Refreshed daily
+              <ArrowRight className="w-3 h-3 text-slate-600" /> Sponsor and petition data
               from official sources
             </li>
             <li>
@@ -549,7 +543,6 @@ const MainApp: FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>(() =>
     window.location.pathname === '/' ? tabFromHash() : Tab.NEWS
   );
-  const navigate = useNavigate();
 
   // The catch-all route renders MainApp for every unknown path; those are
   // soft-404s and get their own panel + noindex rather than a fake News feed.
@@ -582,9 +575,9 @@ const MainApp: FC = () => {
   // own search topic. The index.html defaults cover the News feed.
   const pageMeta: Record<Tab, { title: string; description: string }> = {
     [Tab.NEWS]: {
-      title: 'Latest UK Immigration News and Rule Changes',
+      title: 'UK Immigration News (paused)',
       description:
-        'Live feed of UK immigration news: Home Office rule changes, parliamentary debates and visa policy updates, explained in plain English.',
+        'Our UK immigration news is paused. Last updated 30 November 2026. Check GOV.UK for current rules.',
     },
     [Tab.SPONSORS]: {
       title: 'UK Sponsor Licence Checker',
@@ -599,12 +592,12 @@ const MainApp: FC = () => {
     [Tab.SIMPLIFIER]: {
       title: 'Immigration Jargon Buster',
       description:
-        'Paste any Home Office letter or immigration clause and get an instant plain-English translation, free.',
+        'The letter tool is switched off. Find a regulated immigration adviser on GOV.UK.',
     },
     [Tab.PRIVACY]: {
       title: 'Privacy Policy',
       description:
-        'What UK Immigration Compass collects (almost nothing), what we never do with data, and how to contact us.',
+        'What UK Immigration Compass collects and holds, and how to contact us.',
     },
     [Tab.TERMS]: {
       title: 'Terms of Use',
@@ -629,8 +622,8 @@ const MainApp: FC = () => {
   }, [activeTab]);
 
   const handleExploreClick = useCallback(() => {
-    navigate('/updates/archive');
-  }, [navigate]);
+    setActiveTab(Tab.SPONSORS);
+  }, []);
 
   const handleFooterNavigate = useCallback((tab: Tab) => {
     setActiveTab(tab);

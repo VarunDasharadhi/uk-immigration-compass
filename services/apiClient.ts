@@ -1,5 +1,5 @@
 // API Client Service - Calls backend endpoints from frontend
-import { UpdatesResponse, NewsItem, SponsorCheckResult, SponsorNewsItem, SponsorChangeItem, PetitionsResult, CompanyLookupResult, SponsorDirectoryResponse } from '../types';
+import { SponsorCheckResult, SponsorNewsItem, SponsorChangeItem, PetitionsResult, CompanyLookupResult, SponsorDirectoryResponse } from '../types';
 
 // In the browser, use Vite's import.meta.env (not process.env which crashes at runtime).
 // In Node (server-side imports if ever needed), fall back to process.env.
@@ -108,45 +108,10 @@ class ApiClient {
   }
 
   /**
-   * Fetch latest immigration updates
-   */
-  async fetchUpdates(): Promise<UpdatesResponse> {
-    return this.fetch<UpdatesResponse>('/api/updates', { method: 'GET' }, 'updates');
-  }
-
-  /**
-   * Fetch the full past-year archive of updates
-   */
-  async fetchUpdatesArchive(): Promise<{ items: NewsItem[] }> {
-    return this.fetch<{ items: NewsItem[] }>('/api/updates-archive', { method: 'GET' }, 'updates-archive');
-  }
-
-  /**
    * Fetch petitions
    */
   async fetchPetitions(): Promise<PetitionsResult> {
     return this.fetch<PetitionsResult>('/api/petitions', { method: 'GET' }, 'petitions');
-  }
-
-  /**
-   * Simplify legal text
-   */
-  async simplifyText(complexText: string): Promise<{ simplified: string }> {
-    return this.fetch<{ simplified: string }>('/api/simplify', {
-      method: 'POST',
-      body: JSON.stringify({ complexText }),
-    });
-  }
-
-  /**
-   * Sign an email address up for change alerts. Double opt-in: the server
-   * emails a confirmation link before anything is ever sent.
-   */
-  async subscribeToAlerts(email: string): Promise<{ ok: boolean; message?: string }> {
-    return this.fetch<{ ok: boolean; message?: string }>('/api/alerts/subscribe', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    });
   }
 
   /**
