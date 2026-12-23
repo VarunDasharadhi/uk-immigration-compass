@@ -1,0 +1,293 @@
+/** @jest-environment node */
+import fs from 'fs';
+import path from 'path';
+import { DRAFT_PROMPT, CHECK_PROMPT } from './prompts.js';
+import { ModelError } from './models.js';
+import { officialStart } from './officialStart.js';
+import type { ChangeUnit, OfficialDoc } from './types.js';
+import { splitRules } from './sources.js';
+import { WRITERS, writeCard, writerReady } from './write.js';
+
+const originalEnv = { ...process.env };
+const originalFetch = global.fetch;
+
+const GROQ_KEY = 'test-groq-key';
+const ANTHROPIC_KEY = 'test-anthropic-key';
+
+function useKeys() {
+  process.env.GROQ_API_KEY = GROQ_KEY;
+  process.env.ANTHROPIC_API_KEY = ANTHROPIC_KEY;
+}
+
+interface Fixture {
+  page: {
+    base_path: string;
+    title: string;
+    description: string;
+    public_updated_at: string;
+  };
+  memorandum: { url: string; body: string };
+  statement: { url: string; body: string };
+}
+
+function fixtureUnits(name: string, published: string): ChangeUnit[] {
+  const file = path.resolve(process.cwd(), 'services/news/fixtures', `${name}.json`);
+  const fixture = JSON.parse(fs.readFileSync(file, 'utf8')) as Fixture;
+  const doc: OfficialDoc = {
+    url: `https://www.gov.uk${fixture.page.base_path}`,
+    title: fixture.page.title,
+    description: fixture.page.description,
+    kind: 'rules',
+    published,
+    updatedAt: fixture.page.public_updated_at,
+  };
+  return splitRules(
+    doc,
+    fixture.memorandum.url,
+    fixture.memorandum.body,
+    fixture.statement.body
+  );
+}
+
+function lineIds(user: string): string[] {
+  return [...user.matchAll(/^(l\d+):/gm)].map(match => match[1]);
+}
+
+function checkerReply(ids: string[], bad: Set<string> = new Set()): unknown {
+  return {
+    lines: ids.map(id => ({
+      id,
+      group: 'people affected',
+      conditions: 'none',
+      status: 'starts later',
+      verdict: bad.has(id) ? 'bad' : 'ok',
+    })),
+  };
+}
+
+function simpleUnit(overrides: Partial<ChangeUnit> = {}): ChangeUnit {
+  return {
+    key: 'https://www.gov.uk/government/publications/example#rule',
+    docUrl: 'https://www.gov.uk/government/publications/example',
+    url: 'https://www.gov.uk/government/publications/example/memo',
+    docTitle: 'Statement of changes to the Immigration Rules: HC 1',
+    kind: 'statement',
+    published: '2026-12-10',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+    heading: 'Example statement',
+    description: '',
+    text: 'The government sets out its plans for the coming year in this written statement.',
+    startText: '',
+    ruleDates: [],
+    ...overrides,
+  };
+}
+
+function draftReply(): unknown {
+  return {
+    headline: {
+      text: 'The statement sets out plans for the year.',
+      quote: 'The government sets out its plans for the coming year',
+    },
+    what_changes: [],
+    who_is_affected: [],
+    dates: [],
+    category: 'General',
+  };
+}
+
+afterEach(() => {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in originalEnv)) delete process.env[key];
+  }
+  for (const [key, value] of Object.entries(originalEnv)) {
+    process.env[key] = value;
+  }
+  global.fetch = originalFetch;
+  jest.restoreAllMocks();
+});
+
+test('test_4_write_card_drops_bad_lines_keeps_official_start_and_replaces_wrong_start', async () => {
+  useKeys();
+  expect(writerReady()).toBe(true);
+
+  const hc1691 = fixtureUnits('hc1691', '2026-03-05');
+  const unit = hc1691.find(candidate => candidate.heading === 'Change to English language requirements');
+  expect(unit).toBeDefined();
+  const target = unit as ChangeUnit;
+  const start = officialStart(target);
+  expect(start?.date).toBe('2027-03-26');
+
+  const ask = jest.fn();
+  ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        headline: {
+          text: 'English language requirement for settlement rises to B2.',
+          quote: 'This change increases the English language requirement for settlement to B2 level',
+        },
+        what_changes: [
+          {
+            text: 'The English language requirement for settlement increases to B2 level.',
+            quote: 'This change increases the English language requirement for settlement to B2 level',
+          },
+          {
+            text: 'The existing requirement is at B1 level for some routes.',
+            quote: 'where the existing requirement is at B1 level',
+          },
+        ],
+        who_is_affected: [
+          {
+            text: 'This applies to people applying for settlement in the UK.',
+            quote: 'The changes will therefore apply to those already on a pathway to settlement in the UK',
+          },
+        ],
+        dates: [
+          {
+            date: '2026-03-05',
+            event: 'Rules start for visa nationals',
+            kind: 'starts',
+            quote: 'those changes will come into effect at 1500 GMT on 5 March 2026',
+          },
+        ],
+        category: 'Work',
+      };
+    }
+    expect(request.system).toBe(CHECK_PROMPT);
+    const ids = lineIds(request.user);
+    expect(ids).toEqual(['l1', 'l2', 'l3', 'l4']);
+    return checkerReply(ids, new Set(['l3', 'l4']));
+  });
+
+  const result = await writeCard([target], ask as unknown as typeof import('./models.js').askModel);
+  expect(result).not.toBeNull();
+  expect(result?.writer).toBe('claude-sonnet-5-6');
+  expect(result?.draft.headline.text).toBe(
+    'English language requirement for settlement rises to B2.'
+  );
+  expect(result?.draft.whatChanges).toHaveLength(1);
+  expect(result?.draft.whatChanges[0].text).toContain('increases to B2 level');
+  expect(result?.draft.whoIsAffected).toEqual([]);
+  expect(result?.draft.dates).toHaveLength(1);
+  expect(result?.draft.dates[0]).toMatchObject({
+    date: '2027-03-26',
+    event: 'Change starts',
+    kind: 'starts',
+    unitKey: target.key,
+  });
+  expect(result?.draft.dates.some(date => date.date === '2026-03-05')).toBe(false);
+
+  expect(ask.mock.calls[0][0]).toBe(WRITERS[0].writer);
+  expect(ask.mock.calls[1][0]).toBe(WRITERS[0].checker);
+});
+
+test('test_5_bad_checker_ids_give_null_and_checker_is_never_writer', async () => {
+  useKeys();
+  for (const entry of WRITERS) {
+    expect(entry.checker).not.toBe(entry.writer);
+  }
+
+  const unit = simpleUnit();
+  const replies: unknown[] = [
+    { lines: [{ id: 'l1', group: '', conditions: '', status: '', verdict: 'ok' }] },
+    {
+      lines: [
+        { id: 'l1', group: '', conditions: '', status: '', verdict: 'ok' },
+        { id: 'l1', group: '', conditions: '', status: '', verdict: 'ok' },
+      ],
+    },
+    {
+      lines: [
+        { id: 'l1', group: '', conditions: '', status: '', verdict: 'ok' },
+        { id: 'l9', group: '', conditions: '', status: '', verdict: 'ok' },
+      ],
+    },
+  ];
+
+  for (const bad of replies) {
+    const ask = jest.fn();
+    ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+      if (request.system === DRAFT_PROMPT) {
+        return {
+          ...(draftReply() as Record<string, unknown>),
+          what_changes: [
+            {
+              text: 'The statement sets out plans for the year.',
+              quote: 'The government sets out its plans for the coming year',
+            },
+          ],
+        };
+      }
+      return bad;
+    });
+    const result = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
+    expect(result).toBeNull();
+  }
+
+  const validAsk = jest.fn();
+  validAsk.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        ...(draftReply() as Record<string, unknown>),
+        what_changes: [
+          {
+            text: 'The statement sets out plans for the year.',
+            quote: 'The government sets out its plans for the coming year',
+          },
+        ],
+      };
+    }
+    return checkerReply(lineIds(request.user));
+  });
+  const valid = await writeCard([unit], validAsk as unknown as typeof import('./models.js').askModel);
+  expect(valid).not.toBeNull();
+  expect(validAsk.mock.calls[0][0]).toBe(WRITERS[0].writer);
+  expect(validAsk.mock.calls[1][0]).toBe(WRITERS[0].checker);
+  expect(validAsk.mock.calls[1][0]).not.toBe(validAsk.mock.calls[0][0]);
+});
+
+test('test_6_statement_no_change_and_failures', async () => {
+  useKeys();
+  const unit = simpleUnit();
+  const ask = jest.fn();
+  ask.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) return draftReply();
+    return checkerReply(lineIds(request.user));
+  });
+
+  const empty = await writeCard([unit], ask as unknown as typeof import('./models.js').askModel);
+  expect(empty).not.toBeNull();
+  expect(empty?.draft.whatChanges).toEqual([]);
+  expect(empty?.draft.headline.text).toBe('The statement sets out plans for the year.');
+
+  const failAsk = jest.fn();
+  failAsk.mockImplementation(async (_model: string, request: { system: string; user: string }) => {
+    if (request.system === DRAFT_PROMPT) {
+      return {
+        ...(draftReply() as Record<string, unknown>),
+        what_changes: [
+          {
+            text: 'The statement sets out plans for the year.',
+            quote: 'The government sets out its plans for the coming year',
+          },
+        ],
+      };
+    }
+    const ids = lineIds(request.user);
+    return checkerReply(ids, new Set(ids.slice(1)));
+  });
+  const failed = await writeCard([unit], failAsk as unknown as typeof import('./models.js').askModel);
+  expect(failed).toBeNull();
+
+  const noCall = jest.fn();
+  const huge = simpleUnit({ text: 'a'.repeat(60_001) });
+  const tooLong = await writeCard([huge], noCall as unknown as typeof import('./models.js').askModel);
+  expect(tooLong).toBeNull();
+  expect(noCall).not.toHaveBeenCalled();
+
+  const error = new ModelError('temporary', 'temporary: timeout');
+  const errorAsk = jest.fn().mockRejectedValue(error);
+  await expect(
+    writeCard([unit], errorAsk as unknown as typeof import('./models.js').askModel)
+  ).rejects.toBe(error);
+});
