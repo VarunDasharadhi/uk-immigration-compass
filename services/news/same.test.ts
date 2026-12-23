@@ -12,10 +12,10 @@ import type { ChangeUnit, OfficialDoc, StoredCard } from './types.js';
 const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
 
-const GROQ_KEY = 'test-groq-key';
+const ANTHROPIC_KEY = 'test-anthropic-key';
 
 function useKey() {
-  process.env.GROQ_API_KEY = GROQ_KEY;
+  process.env.ANTHROPIC_API_KEY = ANTHROPIC_KEY;
 }
 
 function simpleUnit(overrides: Partial<ChangeUnit> = {}): ChangeUnit {
@@ -171,8 +171,8 @@ test('test_7_find_same_replies_and_rules_from_same_document', async () => {
     findSame(unit, [cardOne, cardTwo], agreeAsk as unknown as typeof import('./models.js').askModel)
   ).resolves.toEqual({ result: 'same', cardId: 'card-1' });
   expect(agreeAsk.mock.calls.map(call => call[0])).toEqual([
-    'openai/gpt-oss-120b',
-    'openai/gpt-oss-20b',
+    'claude-haiku-5-5',
+    'claude-haiku-5-5',
   ]);
   expect(agreeAsk.mock.calls[0][1]).toMatchObject({ system: SAME_PROMPT, effort: 'low' });
   expect(agreeAsk.mock.calls[1][1]).toMatchObject({ system: SAME_PROMPT, effort: 'low' });
@@ -208,15 +208,11 @@ test('test_7_find_same_replies_and_rules_from_same_document', async () => {
   ).resolves.toEqual({ result: 'same', cardId: 'other-card' });
   expect(String(sameOtherAsk.mock.calls[0][1].user)).not.toContain('own-card');
 
-  delete process.env.GROQ_API_KEY;
-  const missingAsk = jest.fn();
-  const error = await findSame(unit, [cardOne], missingAsk as unknown as typeof import('./models.js').askModel).catch(
-    caught => caught as ModelError
-  );
+  delete process.env.ANTHROPIC_API_KEY;
+  const error = await findSame(unit, [cardOne]).catch(caught => caught as ModelError);
   expect(error).toBeInstanceOf(ModelError);
   expect((error as ModelError).kind).toBe('fatal');
   expect((error as ModelError).message).toBe('fatal: missing API key');
-  expect(missingAsk).not.toHaveBeenCalled();
 });
 
 test('test_8_nine_old_titles_match_two_cards_in_every_category', async () => {

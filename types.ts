@@ -169,38 +169,3 @@ export interface SponsorDirectoryResponse {
   // as Unknown.
   mapGeneratedAt: string;
 }
-
-export interface ExplanationPoint {
-  text: string;
-  quote: string;
-}
-
-export interface Explanation {
-  whatChanges: ExplanationPoint[];
-  whoIsAffected: ExplanationPoint[];
-  startDates: ExplanationPoint[];
-}
-
-export interface OfficialNewsItem {
-  title: string;
-  summary: string;
-  date: string;
-  url: string;
-  type: string;
-  explanation?: Explanation;
-  explanationIsSample?: boolean;
-}
-
-export interface OfficialRuleItem {
-  title: string;
-  date: string;
-  url: string;
-  explanation?: Explanation;
-  explanationIsSample?: boolean;
-}
-
-export interface OfficialNews {
-  news: OfficialNewsItem[];
-  rules: OfficialRuleItem[];
-  checkedAt: string;
-}

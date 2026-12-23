@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { timingSafeEqual } from 'crypto';
 import { refreshPetitions, refreshSponsorRegister, refreshAllHistoryBuckets } from '../../services/aiService.js';
-import { runExplanations } from '../../services/explainNews.js';
+import { runNews } from '../../services/news/run.js';
 import * as cache from '../../services/cache.js';
 
 const LAST_SUCCESS_KEY = 'health:last-success:v1';
@@ -27,6 +27,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const failed: string[] = [];
   const successes: Record<string, string> = {};
+  const step = req.query && req.query.step ? String(req.query.step) : '';
+  const onlyNews = step === 'news';
 
   async function recordSuccesses(updates: Record<string, string>): Promise<void> {
     if (Object.keys(updates).length === 0) return;
@@ -45,35 +47,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  const coreTasks: [string, () => Promise<unknown>][] = [
-    ['refreshPetitions', refreshPetitions],
-    ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
-    ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
-  ];
-  const coreResults = await Promise.allSettled(coreTasks.map(([, refresh]) => refresh()));
-  const coreSuccesses: Record<string, string> = {};
-  coreResults.forEach((result, i) => {
-    const step = coreTasks[i][0];
-    if (result.status === 'rejected') {
-      failed.push(step);
-      console.error(`[Cron] ${step} failed:`, result.reason);
-      return;
-    }
-    coreSuccesses[step] = new Date().toISOString();
-  });
-  await recordSuccesses(coreSuccesses);
+  if (!onlyNews) {
+    const coreTasks: [string, () => Promise<unknown>][] = [
+      ['refreshPetitions', refreshPetitions],
+      ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
+      ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
+    ];
+    const coreResults = await Promise.allSettled(coreTasks.map(([, refresh]) => refresh()));
+    const coreSuccesses: Record<string, string> = {};
+    coreResults.forEach((result, i) => {
+      const name = coreTasks[i][0];
+      if (result.status === 'rejected') {
+        failed.push(name);
+        console.error(`[Cron] ${name} failed:`, result.reason);
+        return;
+      }
+      coreSuccesses[name] = new Date().toISOString();
+    });
+    await recordSuccesses(coreSuccesses);
+  }
 
-  const explainSuccesses: Record<string, string> = {};
+  const newsSuccesses: Record<string, string> = {};
   try {
-    const value = await runExplanations();
-    if (!(value && typeof value === 'object' && value.skipped)) {
-      explainSuccesses.explainNews = new Date().toISOString();
+    const value = await runNews();
+    const skipped = value && typeof value === 'object' ? value.skipped : undefined;
+    if (skipped === null || skipped === 'time-budget' || skipped === 'max-units' || skipped === 'cap') {
+      newsSuccesses.news = new Date().toISOString();
     }
   } catch (err) {
-    failed.push('explainNews');
-    console.error('[Cron] explainNews failed:', err);
+    failed.push('news');
+    console.error('[Cron] news failed:', err);
   }
-  await recordSuccesses(explainSuccesses);
+  await recordSuccesses(newsSuccesses);
 
   if (failed.length > 0) {
     return res.status(500).json({ ok: false, failed });

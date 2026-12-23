@@ -1,0 +1,913 @@
+import { createHash } from 'node:crypto';
+import * as cache from '../cache.js';
+import { normalizeCategory } from '../../utils/newsParsing.js';
+import type { Draft } from './card.js';
+import { officialStart } from './officialStart.js';
+import { ModelError, askModel } from './models.js';
+import type { AskRequest, ModelId } from './models.js';
+import { findSame as defaultFindSame } from './same.js';
+import { fetchUnits as defaultFetchUnits, listDocuments as defaultListDocuments } from './sources.js';
+import { loadStore, saveStore } from './store.js';
+import type {
+  CardSource,
+  CardStore,
+  ChangeUnit,
+  NewsState,
+  OfficialDoc,
+  StoredCard,
+} from './types.js';
+import { writeCard as defaultWriteCard, writerReady as defaultWriterReady } from './write.js';
+
+export const MONTHLY_WRITE_CAP = 60;
+export const MONTHLY_CHECK_CAP = 600;
+export const NEWS_DEADLINE_MS = 200_000;
+const COUNTER_TTL_SECONDS = 40 * 24 * 60 * 60;
+const MAX_WRITE_ATTEMPTS = 3;
+
+export interface RunCounts {
+  added: number;
+  merged: number;
+  written: number;
+  held: number;
+  skipped: string | null;
+}
+
+export interface WriteOutcome {
+  draft: Draft;
+  writer: ModelId | string;
+}
+
+export interface ProcessDeps {
+  listDocuments: (options: { since: string }) => Promise<OfficialDoc[]>;
+  fetchUnits: (doc: OfficialDoc) => Promise<ChangeUnit[]>;
+  writeCard: (units: ChangeUnit[]) => Promise<WriteOutcome | null>;
+  findSame: (
+    unit: ChangeUnit,
+    cards: StoredCard[]
+  ) => Promise<{ result: 'same'; cardId: string } | { result: 'new' } | { result: 'unsure' }>;
+  writerReady: () => boolean;
+  now: () => Date;
+}
+
+export interface Budget {
+  deadlineMs: number;
+  maxUnits: number;
+  beforeWriting?: () => Promise<boolean>;
+}
+
+export interface ProcessOptions {
+  since: string;
+  store: CardStore;
+  state: NewsState;
+  save: (store: CardStore, state: NewsState) => Promise<void> | void;
+  deps: ProcessDeps;
+  budget: Budget;
+}
+
+interface TriggerUnit {
+  key: string;
+  updatedAt: string;
+  textHash: string;
+}
+
+type WriteAttempt =
+  | { kind: 'written' }
+  | { kind: 'retry' }
+  | { kind: 'stop'; skipped: string; retryAfterMs?: number };
+
+let lastRetryAfterMs: number | undefined;
+
+export function consumeRateLimitRetryAfterMs(): number | undefined {
+  const value = lastRetryAfterMs;
+  lastRetryAfterMs = undefined;
+  return value;
+}
+
+export function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function unitTextHash(unit: ChangeUnit): string {
+  return sha256(`${unit.text}${unit.startText}`);
+}
+
+export function cardIdFor(unitKey: string): string {
+  return `gov-${sha256(unitKey).slice(0, 12)}`;
+}
+
+export function sinceDate(now: Date = new Date()): string {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  const target = new Date(Date.UTC(year, month - 12, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), Math.min(day, lastDay)))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function modelErrorKind(err: unknown): ModelError['kind'] | null {
+  if (err instanceof ModelError) return err.kind;
+  if (isRecord(err) && typeof err.kind === 'string') {
+    const kind = err.kind;
+    if (kind === 'rate-limit' || kind === 'fatal' || kind === 'temporary' || kind === 'cap') {
+      return kind;
+    }
+  }
+  return null;
+}
+
+function retryAfterOf(err: unknown): number | undefined {
+  if (err instanceof ModelError) return err.retryAfterMs;
+  if (isRecord(err) && typeof err.retryAfterMs === 'number') return err.retryAfterMs;
+  return undefined;
+}
+
+function sortSources(sources: CardSource[]): CardSource[] {
+  return sources
+    .map((source, index) => ({ source, index }))
+    .sort((left, right) => {
+      const byDate = String(left.source.published || '').localeCompare(
+        String(right.source.published || '')
+      );
+      if (byDate !== 0) return byDate;
+      const leftRules = left.source.kind === 'rules' ? 1 : 0;
+      const rightRules = right.source.kind === 'rules' ? 1 : 0;
+      if (leftRules !== rightRules) return leftRules - rightRules;
+      return left.index - right.index;
+    })
+    .map(entry => entry.source);
+}
+
+function sourceFromUnit(unit: ChangeUnit): CardSource {
+  return {
+    unitKey: unit.key,
+    url: unit.url,
+    title: unit.docTitle,
+    kind: unit.kind,
+    published: unit.published,
+    ruleDates: Array.isArray(unit.ruleDates) ? unit.ruleDates : [],
+  };
+}
+
+function updateSource(source: CardSource, unit: ChangeUnit): CardSource {
+  return {
+    ...source,
+    url: unit.url,
+    title: unit.docTitle,
+    kind: unit.kind,
+    published: unit.published,
+    ruleDates: Array.isArray(unit.ruleDates) ? unit.ruleDates : source.ruleDates,
+  };
+}
+
+function docUrlFromUnitKey(unitKey: string): string {
+  const index = unitKey.indexOf('#');
+  return index >= 0 ? unitKey.slice(0, index) : unitKey;
+}
+
+function docForSource(source: CardSource, state: NewsState): OfficialDoc {
+  const url = docUrlFromUnitKey(source.unitKey);
+  const doc: OfficialDoc = {
+    url,
+    title: source.title,
+    description: '',
+    kind: source.kind,
+    published: source.published,
+    updatedAt: state.docs[url] ?? source.published,
+  };
+  return doc;
+}
+
+function firstParagraphAfterHeading(unit: ChangeUnit): string {
+  const heading = unit.heading.trim();
+  let paragraphs = unit.text
+    .split(/\n\s*\n/)
+    .map(part => part.trim())
+    .filter(Boolean);
+  if (paragraphs.length > 0 && paragraphs[0] === heading) {
+    paragraphs = paragraphs.slice(1);
+  }
+  const first = paragraphs.find(part => part !== heading) ?? '';
+  return first.replace(/^\d+(?:\.\d+)*[.)]?\s+/, '').trim();
+}
+
+function firstParagraph(unit: ChangeUnit): string {
+  const paragraphs = unit.text
+    .split(/\n\s*\n/)
+    .map(part => part.trim())
+    .filter(Boolean);
+  return paragraphs[0] ?? '';
+}
+
+function officialTextFor(unit: ChangeUnit): string {
+  if (unit.kind === 'rules') return firstParagraphAfterHeading(unit);
+  const description = typeof unit.description === 'string' ? unit.description.trim() : '';
+  return description || firstParagraph(unit);
+}
+
+function minorTitle(unit: ChangeUnit): string {
+  const match = /\bHC\s*\d+\b/i.exec(unit.docTitle || '');
+  return `${unit.heading}: ${match ? match[0] : unit.docTitle}`;
+}
+
+function minorOfficialText(unit: ChangeUnit): string {
+  const lines = unit.text
+    .split(/\n+/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  return `This document also makes these smaller changes: ${lines.join('; ')}`;
+}
+
+function makeCard(unit: ChangeUnit, nowIso: string): StoredCard {
+  const start = officialStart(unit);
+  if (unit.minor) {
+    return {
+      id: cardIdFor(unit.key),
+      title: minorTitle(unit),
+      category: 'General',
+      whatChanges: [],
+      whoIsAffected: [],
+      dates: start ? [start] : [],
+      sources: [sourceFromUnit(unit)],
+      officialText: minorOfficialText(unit),
+      writer: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+  return {
+    id: cardIdFor(unit.key),
+    title: unit.heading,
+    category: normalizeCategory(`${unit.heading} ${unit.docTitle}`),
+    whatChanges: [],
+    whoIsAffected: [],
+    dates: start ? [start] : [],
+    sources: [sourceFromUnit(unit)],
+    officialText: officialTextFor(unit),
+    writer: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function newestPublished(card: StoredCard): string {
+  let newest = '';
+  for (const source of card.sources) {
+    const published = String(source?.published || '');
+    if (published > newest) newest = published;
+  }
+  return newest;
+}
+
+function compareCardsNewestFirst(left: StoredCard, right: StoredCard): number {
+  const leftDate = newestPublished(left);
+  const rightDate = newestPublished(right);
+  if (leftDate !== rightDate) return rightDate.localeCompare(leftDate);
+  const newestOf = (card: StoredCard): CardSource | undefined => {
+    let found: CardSource | undefined;
+    for (const source of card.sources) {
+      if (!found || String(source.published || '') >= String(found.published || '')) {
+        found = source;
+      }
+    }
+    return found;
+  };
+  const leftKind = newestOf(left)?.kind === 'rules' ? 1 : 0;
+  const rightKind = newestOf(right)?.kind === 'rules' ? 1 : 0;
+  return rightKind - leftKind;
+}
+
+function mergeSource(card: StoredCard, unit: ChangeUnit): boolean {
+  const existingIndex = card.sources.findIndex(source => source.unitKey === unit.key);
+  if (existingIndex >= 0) {
+    card.sources[existingIndex] = updateSource(card.sources[existingIndex], unit);
+    card.sources = sortSources(card.sources);
+    return false;
+  }
+  card.sources = sortSources([...card.sources, sourceFromUnit(unit)]);
+  return true;
+}
+
+function applyDraft(card: StoredCard, outcome: WriteOutcome, units: ChangeUnit[], nowIso: string): void {
+  card.whatChanges = outcome.draft.whatChanges;
+  card.whoIsAffected = outcome.draft.whoIsAffected;
+  card.dates = outcome.draft.dates;
+  card.category = outcome.draft.category;
+  card.writer = outcome.writer;
+  delete card.needsWriting;
+
+  const headline = outcome.draft.headline?.text?.trim() ?? '';
+  const hasAuthoritative = card.sources.some(
+    source => source.kind === 'rules' || source.kind === 'act' || source.kind === 'budget'
+  );
+  if (hasAuthoritative && headline) {
+    card.title = headline;
+  } else {
+    for (let index = card.sources.length - 1; index >= 0; index -= 1) {
+      const unit = units.find(candidate => candidate.key === card.sources[index].unitKey);
+      if (unit && typeof unit.heading === 'string' && unit.heading.trim()) {
+        card.title = unit.heading.trim();
+        break;
+      }
+    }
+  }
+  card.updatedAt = nowIso;
+}
+
+function markUnitsDone(
+  state: NewsState,
+  card: StoredCard,
+  units: ChangeUnit[],
+  trigger: TriggerUnit
+): void {
+  for (const unit of units) {
+    const existing = state.units[unit.key];
+    if (existing) {
+      state.units[unit.key] = {
+        ...existing,
+        state: 'done',
+        cardId: card.id,
+        textHash: unitTextHash(unit),
+        updatedAt: unit.updatedAt || existing.updatedAt,
+      };
+    }
+  }
+  const existing = state.units[trigger.key];
+  state.units[trigger.key] = {
+    updatedAt: trigger.updatedAt,
+    state: 'done',
+    cardId: card.id,
+    attempts: existing?.attempts ?? 0,
+    textHash: trigger.textHash,
+  };
+}
+
+function setUnitOfficialOnly(
+  state: NewsState,
+  trigger: TriggerUnit,
+  card: StoredCard,
+  attempts: number
+): void {
+  state.units[trigger.key] = {
+    updatedAt: trigger.updatedAt,
+    state: 'official-only',
+    cardId: card.id,
+    attempts,
+    textHash: trigger.textHash,
+  };
+}
+
+function heldUnitState(
+  state: NewsState,
+  trigger: TriggerUnit,
+  doc: OfficialDoc | null,
+  existingCardId: string | null
+): number {
+  const previous = state.units[trigger.key]?.attempts ?? 0;
+  const attempts = previous + 1;
+  state.units[trigger.key] = {
+    updatedAt: trigger.updatedAt || doc?.updatedAt || '',
+    state: 'held',
+    cardId: existingCardId,
+    attempts,
+    textHash: trigger.textHash,
+  };
+  return attempts;
+}
+
+function isOfficialOnlyCandidate(card: StoredCard): boolean {
+  return card.writer === null || card.needsWriting === true;
+}
+
+function cardAttempts(state: NewsState, card: StoredCard): number {
+  const newest = card.sources[card.sources.length - 1];
+  if (newest) {
+    const direct = state.units[newest.unitKey];
+    if (direct) return direct.attempts ?? 0;
+  }
+  let max = 0;
+  for (const entry of Object.values(state.units)) {
+    if (entry.cardId === card.id && (entry.attempts ?? 0) > max) {
+      max = entry.attempts ?? 0;
+    }
+  }
+  return max;
+}
+
+function triggerForCard(card: StoredCard, units: ChangeUnit[]): TriggerUnit | null {
+  const newest = card.sources[card.sources.length - 1];
+  const unit =
+    (newest && units.find(candidate => candidate.key === newest.unitKey)) ||
+    units[units.length - 1];
+  if (!unit) return null;
+  return {
+    key: unit.key,
+    updatedAt: unit.updatedAt,
+    textHash: unitTextHash(unit),
+  };
+}
+
+export async function processDocuments(options: ProcessOptions): Promise<RunCounts> {
+  const { store, state, save, deps, budget, since } = options;
+  const counts: RunCounts = { added: 0, merged: 0, written: 0, held: 0, skipped: null };
+  const attemptedCards = new Set<string>();
+  lastRetryAfterMs = undefined;
+  const startedAt = deps.now().getTime();
+  let unitsWorked = 0;
+
+  const elapsed = (): number => deps.now().getTime() - startedAt;
+  const timeUp = (): boolean => elapsed() >= budget.deadlineMs;
+  const unitsUp = (): boolean => unitsWorked >= budget.maxUnits;
+
+  async function persist(): Promise<boolean> {
+    try {
+      await save(store, state);
+      return true;
+    } catch (err) {
+      console.error('[NewsRun] Save failed:', err);
+      return false;
+    }
+  }
+
+  async function fetchCardUnits(
+    card: StoredCard,
+    currentUnit: ChangeUnit | undefined
+  ): Promise<ChangeUnit[] | null> {
+    const fetched = new Map<string, ChangeUnit[]>();
+    const ordered: ChangeUnit[] = [];
+    for (const source of card.sources) {
+      if (currentUnit && source.unitKey === currentUnit.key) {
+        ordered.push(currentUnit);
+        continue;
+      }
+      const docUrl = docUrlFromUnitKey(source.unitKey);
+      if (currentUnit && docUrl === currentUnit.docUrl && source.unitKey === currentUnit.key) {
+        ordered.push(currentUnit);
+        continue;
+      }
+      let units = fetched.get(docUrl);
+      if (!units) {
+        try {
+          units = await deps.fetchUnits(docForSource(source, state));
+        } catch (err) {
+          console.error('[NewsRun] Source fetch failed:', err);
+          return null;
+        }
+        fetched.set(docUrl, units);
+      }
+      const match = units.find(unit => unit.key === source.unitKey);
+      if (match) ordered.push(match);
+    }
+    return ordered;
+  }
+
+  async function attemptWrite(
+    card: StoredCard,
+    units: ChangeUnit[],
+    trigger: TriggerUnit,
+    hadText: boolean,
+    gotNewer: boolean
+  ): Promise<WriteAttempt> {
+    const failCleanly = (attempts: number): void => {
+      setUnitOfficialOnly(state, trigger, card, attempts);
+      if (hadText && gotNewer) card.needsWriting = true;
+    };
+
+    if (!deps.writerReady()) {
+      failCleanly(state.units[trigger.key]?.attempts ?? 0);
+      return { kind: 'retry' };
+    }
+
+    let allowed = true;
+    if (budget.beforeWriting) {
+      try {
+        allowed = await budget.beforeWriting();
+      } catch (err) {
+        console.error('[NewsRun] beforeWriting failed:', err);
+        allowed = false;
+      }
+    }
+    if (!allowed) {
+      failCleanly(state.units[trigger.key]?.attempts ?? 0);
+      return { kind: 'stop', skipped: 'cap' };
+    }
+
+    let outcome: WriteOutcome | null;
+    try {
+      outcome = await deps.writeCard(units);
+    } catch (err) {
+      const kind = modelErrorKind(err);
+      if (kind === 'rate-limit') {
+        lastRetryAfterMs = retryAfterOf(err);
+        failCleanly(state.units[trigger.key]?.attempts ?? 0);
+        return { kind: 'stop', skipped: 'rate-limit' };
+      }
+      if (kind === 'cap') {
+        failCleanly(state.units[trigger.key]?.attempts ?? 0);
+        return { kind: 'stop', skipped: 'cap' };
+      }
+      if (kind === 'temporary') {
+        setUnitOfficialOnly(state, trigger, card, state.units[trigger.key]?.attempts ?? 0);
+        if (hadText && gotNewer) card.needsWriting = true;
+        return { kind: 'retry' };
+      }
+      console.error('[NewsRun] Writer failed:', err);
+      setUnitOfficialOnly(state, trigger, card, state.units[trigger.key]?.attempts ?? 0);
+      return { kind: 'stop', skipped: 'writer-error' };
+    }
+
+    if (!outcome) {
+      const attempts = Math.min(
+        MAX_WRITE_ATTEMPTS,
+        (state.units[trigger.key]?.attempts ?? 0) + 1
+      );
+      failCleanly(attempts);
+      return { kind: 'retry' };
+    }
+
+    const nowIso = deps.now().toISOString();
+    applyDraft(card, outcome, units, nowIso);
+    markUnitsDone(state, card, units, trigger);
+    counts.written += 1;
+    return { kind: 'written' };
+  }
+
+  let documents: OfficialDoc[];
+  try {
+    documents = await deps.listDocuments({ since });
+  } catch (err) {
+    console.error('[NewsRun] GOV.UK list failed:', err);
+    return { ...counts, skipped: 'govuk-error' };
+  }
+
+  store.checkedAt = deps.now().toISOString();
+  let saved = false;
+  const orderedDocs = [...documents].sort((left, right) =>
+    String(left.published || '').localeCompare(String(right.published || ''))
+  );
+
+  const finish = async (skipped: string | null): Promise<RunCounts> => {
+    store.cards = store.cards.filter(card => newestPublished(card) >= since);
+    if (!(await persist())) {
+      return { ...counts, skipped: 'storage-error' };
+    }
+    return { ...counts, skipped };
+  };
+
+  for (const doc of orderedDocs) {
+    if (counts.skipped) break;
+    if (timeUp()) {
+      counts.skipped = 'time-budget';
+      break;
+    }
+    if (unitsUp()) {
+      counts.skipped = 'max-units';
+      break;
+    }
+
+    const prefix = `${doc.url}#`;
+    const hasHeld = Object.entries(state.units).some(
+      ([key, entry]) => key.startsWith(prefix) && entry.state === 'held'
+    );
+    if (state.docs[doc.url] === doc.updatedAt && !hasHeld) continue;
+
+    let units: ChangeUnit[];
+    try {
+      units = await deps.fetchUnits(doc);
+    } catch (err) {
+      console.error(`[NewsRun] Failed to read ${doc.url}:`, err);
+      counts.held += 1;
+      continue;
+    }
+
+    let stopDoc = false;
+    for (const unit of units) {
+      if (timeUp()) {
+        counts.skipped = 'time-budget';
+        stopDoc = true;
+        break;
+      }
+      if (unitsUp()) {
+        counts.skipped = 'max-units';
+        stopDoc = true;
+        break;
+      }
+
+      const existing = state.units[unit.key];
+      const textHash = unitTextHash(unit);
+      if (
+        existing &&
+        existing.textHash === textHash &&
+        (existing.state === 'done' || existing.state === 'official-only')
+      ) {
+        unitsWorked += 1;
+        if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+        saved = true;
+        continue;
+      }
+
+      const trigger: TriggerUnit = {
+        key: unit.key,
+        updatedAt: unit.updatedAt || doc.updatedAt,
+        textHash,
+      };
+
+      const knownCard =
+        existing && existing.textHash !== textHash && existing.cardId
+          ? store.cards.find(card => card.id === existing.cardId)
+          : undefined;
+
+      if (knownCard) {
+        mergeSource(knownCard, unit);
+        const unitsForCard = await fetchCardUnits(knownCard, unit);
+        if (unitsForCard && unitsForCard.length > 0) {
+          const hadText = knownCard.whatChanges.length > 0 || knownCard.writer !== null;
+          attemptedCards.add(knownCard.id);
+          const attempt = await attemptWrite(knownCard, unitsForCard, trigger, hadText, true);
+          if (attempt.kind === 'stop') {
+            if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+            saved = true;
+            counts.skipped = attempt.skipped;
+            stopDoc = true;
+            break;
+          }
+        } else {
+          setUnitOfficialOnly(state, trigger, knownCard, existing?.attempts ?? 0);
+          if (knownCard.whatChanges.length > 0 || knownCard.writer !== null) {
+            knownCard.needsWriting = true;
+          }
+        }
+      } else if (unit.minor) {
+        const nowIso = deps.now().toISOString();
+        const card = makeCard(unit, nowIso);
+        const duplicate = store.cards.find(candidate => candidate.id === card.id);
+        const target = duplicate ?? card;
+        if (duplicate) {
+          mergeSource(duplicate, unit);
+        } else {
+          store.cards.push(card);
+          counts.added += 1;
+        }
+        attemptedCards.add(target.id);
+        const attempt = await attemptWrite(target, [unit], trigger, false, false);
+        if (attempt.kind === 'stop') {
+          if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+          saved = true;
+          counts.skipped = attempt.skipped;
+          stopDoc = true;
+          break;
+        }
+      } else {
+        let sameResult:
+          | { result: 'same'; cardId: string }
+          | { result: 'new' }
+          | { result: 'unsure' };
+        try {
+          sameResult = await deps.findSame(unit, store.cards);
+        } catch (err) {
+          const kind = modelErrorKind(err);
+          if (kind === 'temporary') {
+            heldUnitState(state, trigger, doc, existing?.cardId ?? null);
+            counts.held += 1;
+            unitsWorked += 1;
+            if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+            saved = true;
+            continue;
+          }
+          if (kind === 'rate-limit') {
+            lastRetryAfterMs = retryAfterOf(err);
+            if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+            saved = true;
+            counts.skipped = 'rate-limit';
+            stopDoc = true;
+            break;
+          }
+          if (kind === 'cap') {
+            if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+            saved = true;
+            counts.skipped = 'cap';
+            stopDoc = true;
+            break;
+          }
+          console.error('[NewsRun] Compare failed:', err);
+          if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+          saved = true;
+          counts.skipped = 'compare-error';
+          stopDoc = true;
+          break;
+        }
+
+        if (sameResult.result === 'unsure') {
+          heldUnitState(state, trigger, doc, existing?.cardId ?? null);
+          counts.held += 1;
+          unitsWorked += 1;
+          if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+          saved = true;
+          continue;
+        }
+
+        if (sameResult.result === 'same') {
+          const card = store.cards.find(candidate => candidate.id === sameResult.cardId);
+          if (card) {
+            const addedSource = mergeSource(card, unit);
+            if (addedSource) counts.merged += 1;
+            const unitsForCard = await fetchCardUnits(card, unit);
+            if (unitsForCard && unitsForCard.length > 0) {
+              const hadText = card.whatChanges.length > 0 || card.writer !== null;
+              attemptedCards.add(card.id);
+              const attempt = await attemptWrite(card, unitsForCard, trigger, hadText, true);
+              if (attempt.kind === 'stop') {
+                if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+                saved = true;
+                counts.skipped = attempt.skipped;
+                stopDoc = true;
+                break;
+              }
+            } else {
+              setUnitOfficialOnly(state, trigger, card, existing?.attempts ?? 0);
+              if (card.whatChanges.length > 0 || card.writer !== null) {
+                card.needsWriting = true;
+              }
+            }
+          } else {
+            const nowIso = deps.now().toISOString();
+            const card = makeCard(unit, nowIso);
+            store.cards.push(card);
+            counts.added += 1;
+            attemptedCards.add(card.id);
+            const attempt = await attemptWrite(card, [unit], trigger, false, false);
+            if (attempt.kind === 'stop') {
+              if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+              saved = true;
+              counts.skipped = attempt.skipped;
+              stopDoc = true;
+              break;
+            }
+          }
+        } else {
+          const nowIso = deps.now().toISOString();
+          const card = makeCard(unit, nowIso);
+          store.cards.push(card);
+          counts.added += 1;
+          attemptedCards.add(card.id);
+          const attempt = await attemptWrite(card, [unit], trigger, false, false);
+          if (attempt.kind === 'stop') {
+            if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+            saved = true;
+            counts.skipped = attempt.skipped;
+            stopDoc = true;
+            break;
+          }
+        }
+      }
+
+      unitsWorked += 1;
+      if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+      saved = true;
+    }
+
+    if (!stopDoc) {
+      const anyHeld = Object.entries(state.units).some(
+        ([key, entry]) => key.startsWith(prefix) && entry.state === 'held'
+      );
+      if (!anyHeld) {
+        state.docs[doc.url] = doc.updatedAt;
+      }
+    }
+    if (counts.skipped) break;
+  }
+
+  if (!counts.skipped && deps.writerReady()) {
+    const candidates = [...store.cards]
+      .filter(card => !attemptedCards.has(card.id))
+      .filter(isOfficialOnlyCandidate)
+      .filter(card => cardAttempts(state, card) < MAX_WRITE_ATTEMPTS)
+      .sort(compareCardsNewestFirst);
+
+    for (const card of candidates) {
+      if (timeUp()) {
+        counts.skipped = 'time-budget';
+        break;
+      }
+      if (unitsUp()) {
+        counts.skipped = 'max-units';
+        break;
+      }
+      const units = await fetchCardUnits(card, undefined);
+      if (!units || units.length === 0) continue;
+      const trigger = triggerForCard(card, units);
+      if (!trigger) continue;
+      const hadText = card.whatChanges.length > 0 || card.writer !== null;
+      const gotNewer = card.needsWriting === true;
+      attemptedCards.add(card.id);
+      const attempt = await attemptWrite(card, units, trigger, hadText, gotNewer);
+      unitsWorked += 1;
+      if (!(await persist())) return { ...counts, skipped: 'storage-error' };
+      saved = true;
+      if (attempt.kind === 'stop') {
+        counts.skipped = attempt.skipped;
+        break;
+      }
+    }
+  }
+
+  if (!saved) {
+    const result = await finish(counts.skipped);
+    return result;
+  }
+  return finish(counts.skipped);
+}
+
+export async function runNews(): Promise<RunCounts> {
+  const empty = (skipped: string | null): RunCounts => ({
+    added: 0,
+    merged: 0,
+    written: 0,
+    held: 0,
+    skipped,
+  });
+
+  if (process.env.VERCEL_ENV === 'preview') return empty('preview');
+
+  const redis = cache.getRedisClient();
+  if (!redis) return empty('no-redis');
+  if (!process.env.ANTHROPIC_API_KEY) return empty('no-key');
+
+  let loaded;
+  try {
+    loaded = await loadStore();
+  } catch (err) {
+    console.error('[NewsRun] Store load failed:', err);
+    return empty('storage-error');
+  }
+
+  const now = new Date();
+  const since = sinceDate(now);
+  const month = now.toISOString().slice(0, 7);
+  const writeKey = `news:write-calls:${month}`;
+  const checkKey = `news:check-calls:${month}`;
+
+  async function bump(key: string): Promise<number> {
+    const count = Number(await redis!.incrby(key, 1));
+    if (count === 1) {
+      await redis!.expire(key, COUNTER_TTL_SECONDS);
+    }
+    return count;
+  }
+
+  const beforeWriting = async (): Promise<boolean> => {
+    try {
+      const count = await bump(writeKey);
+      return count <= MONTHLY_WRITE_CAP;
+    } catch (err) {
+      console.error('[NewsRun] Write counter failed:', err);
+      return false;
+    }
+  };
+
+  const countedAsk = async (model: ModelId, request: AskRequest): Promise<unknown | null> => {
+    if (model === 'claude-haiku-5-5') {
+      let count: number;
+      try {
+        count = await bump(checkKey);
+      } catch (err) {
+        console.error('[NewsRun] Check counter failed:', err);
+        throw new ModelError('cap', 'cap: check counter failed');
+      }
+      if (count > MONTHLY_CHECK_CAP) {
+        throw new ModelError('cap', 'cap: monthly check cap');
+      }
+    }
+    return await askModel(model, request);
+  };
+
+  const store: CardStore = { cards: loaded.cards, checkedAt: loaded.checkedAt };
+  const state = loaded.state;
+
+  return processDocuments({
+    since,
+    store,
+    state,
+    save: async (nextStore, nextState) => {
+      await saveStore(nextStore, nextState);
+    },
+    deps: {
+      listDocuments: defaultListDocuments,
+      fetchUnits: defaultFetchUnits,
+      writeCard: units => defaultWriteCard(units, countedAsk),
+      findSame: (unit, cards) => defaultFindSame(unit, cards, countedAsk),
+      writerReady: defaultWriterReady,
+      now: () => new Date(),
+    },
+    budget: {
+      deadlineMs: NEWS_DEADLINE_MS,
+      maxUnits: Number.MAX_SAFE_INTEGER,
+      beforeWriting,
+    },
+  });
+}

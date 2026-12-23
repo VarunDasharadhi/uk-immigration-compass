@@ -8,9 +8,9 @@ import type { CardDate, ChangeUnit, Point } from './types.js';
 
 export type Ask = typeof askModel;
 
-// Free writers (gpt-oss-120b and gpt-oss-20b on Groq) were tested on 23 December 2026 and let wrong claims through, so they only check and compare. The checker is always a different model from the writer.
+// Free writers were tested on 23 December 2026 and let wrong claims through. The checker is always a different model from the writer.
 export const WRITERS: { writer: ModelId; checker: ModelId }[] = [
-  { writer: 'claude-sonnet-5-6', checker: 'openai/gpt-oss-120b' },
+  { writer: 'claude-sonnet-5-6', checker: 'claude-haiku-5-5' },
 ];
 
 const MAX_INPUT_CHARACTERS = 60_000;
@@ -290,8 +290,9 @@ export async function writeCard(
   );
   if (total > MAX_INPUT_CHARACTERS) return null;
 
+  const needsKeys = ask === askModel;
   for (const entry of WRITERS) {
-    if (!hasKey(entry.writer) || !hasKey(entry.checker)) continue;
+    if (needsKeys && (!hasKey(entry.writer) || !hasKey(entry.checker))) continue;
     const draft = await fromWriter(entry, units, ask);
     if (draft) return { draft, writer: entry.writer };
   }

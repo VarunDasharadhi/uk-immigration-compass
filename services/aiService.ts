@@ -21,6 +21,9 @@ export interface RegisterEntry {
   route: string;
 }
 
+export const SPONSOR_REGISTER_UNAVAILABLE_MESSAGE =
+  'We could not load the sponsor register just now. Please try again shortly.';
+
 const workerRegister: RegisterEntry[] = [];
 
 // Bumped every time refreshSponsorRegister() repopulates workerRegister, so
@@ -66,6 +69,7 @@ export async function fetchRegisterCsvUrl(): Promise<string | null> {
       'https://www.gov.uk/government/publications/register-of-licensed-sponsors-workers',
       { signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; UKImmigrationCompass/1.0)' } }
     );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const html = await resp.text();
     const patterns = [
       /href="(https:\/\/assets\.publishing\.service\.gov\.uk[^"]+\.csv)"/i,
@@ -1412,6 +1416,10 @@ function simplifyConversationalQuery(input: string): string | null {
 }
 
 export async function checkSponsor(companyName: string): Promise<SponsorCheckResult> {
+  await ensureSponsorDataLoaded();
+  if (workerRegister.length === 0) {
+    throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
+  }
   const result = await checkSponsorOnce(companyName);
   // A "not sure which company" answer stands: stripping "the" must not turn it into a yes.
   if (result.status !== 'Not Found' || searchRegisterExact(companyName)) return result;
@@ -1433,7 +1441,7 @@ export async function checkSponsor(companyName: string): Promise<SponsorCheckRes
 // previously-cached result forever — bump the version instead of needing to
 // manually clear disk/Redis caches after every fix. Combined with the TTL
 // below so future changes self-heal without a version bump too.
-const SPONSOR_CACHE_VERSION = 'v4';
+const SPONSOR_CACHE_VERSION = 'v5';
 const SPONSOR_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function notFoundResult(companyName: string, notes: string, candidates?: SponsorCandidate[]): SponsorCheckResult {

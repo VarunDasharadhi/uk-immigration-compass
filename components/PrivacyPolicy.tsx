@@ -78,13 +78,13 @@ export const PrivacyPolicy: React.FC = () => {
           <p>
             Sponsor licence information comes from the official GOV.UK register of licensed
             sponsors. Petition data comes from UK Parliament's official petitions API. News and
-            Immigration Rules changes are read from GOV.UK when you open the page. Your browser
-            asks our server, not GOV.UK. These are public datasets; we don't add any personal
-            data from visitors into these sources.
+            Immigration Rules changes are read from GOV.UK every night by our server. These are
+            public datasets; we don't add any personal data from visitors into these sources.
           </p>
           <p>
-            Where a plain English summary is shown, public GOV.UK text was sent to Anthropic, an
-            AI company, to write it. No visitor data is sent.
+            Public GOV.UK text is sent to Anthropic, an AI company, to write the plain English
+            summaries, check them and spot two pages about the same change. No visitor data is
+            sent.
           </p>
         </Section>
 

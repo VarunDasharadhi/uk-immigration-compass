@@ -1,7 +1,7 @@
 {
   "name": "uk-immigration-compass",
   "version": "1.0.0",
-  "description": "AI-powered UK immigration information dashboard powered by Gemini",
+  "description": "UK immigration information dashboard",
   "type": "module",
   "main": "server.js",
   "scripts": {
@@ -69,7 +69,6 @@
   "keywords": [
     "immigration",
     "uk",
-    "gemini",
     "ai",
     "parliament",
     "visas"

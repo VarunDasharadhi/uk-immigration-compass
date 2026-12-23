@@ -14,7 +14,7 @@ import compression from 'compression';
 import * as aiService from './services/aiService.js';
 import * as companiesHouse from './services/companiesHouse.js';
 import * as alerts from './services/alerts.js';
-import * as newsWithExplanations from './services/newsWithExplanations.js';
+import { getFeed, getArchive } from './services/news/feed.js';
 import { queryDirectory, isValidIndustryId } from './services/sponsorDirectory.js';
 import * as cache from './services/cache.js';
 
@@ -88,23 +88,25 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/updates', async (_req, res) => {
   try {
-    const data = await newsWithExplanations.fetchNewsWithExplanations();
+    const data = await getFeed();
     res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
     res.status(200).json(data);
   } catch (err) {
     console.error('[/api/updates]', err);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(502).json({ error: 'We could not reach GOV.UK just now. Please try again shortly.' });
+    res.status(500).json({ error: 'We could not load the updates just now. Please try again shortly.' });
   }
 });
 
 app.get('/api/updates-archive', async (_req, res) => {
   try {
-    const items = await aiService.getUpdatesArchive();
-    res.json({ items });
+    const items = await getArchive();
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
+    res.status(200).json({ items });
   } catch (err) {
     console.error('[/api/updates-archive]', err);
-    res.status(500).json({ error: 'Something went wrong fetching the update archive.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(500).json({ error: 'We could not load the updates just now. Please try again shortly.' });
   }
 });
 
@@ -134,7 +136,12 @@ app.get('/api/sponsor-status', async (req, res) => {
     res.json(data);
   } catch (err) {
     console.error('[/api/sponsor-status]', err);
-    res.status(500).json({ error: 'Something went wrong checking sponsor status.' });
+    res.setHeader('Cache-Control', 'no-store');
+    const message =
+      err instanceof Error && err.message === aiService.SPONSOR_REGISTER_UNAVAILABLE_MESSAGE
+        ? err.message
+        : 'Something went wrong checking sponsor status.';
+    res.status(500).json({ error: message });
   }
 });
 
@@ -186,7 +193,12 @@ app.get('/api/sponsor-directory', async (req, res) => {
     res.json(data);
   } catch (err) {
     console.error('[/api/sponsor-directory]', err);
-    res.status(500).json({ error: 'Something went wrong loading the sponsor directory.' });
+    res.setHeader('Cache-Control', 'no-store');
+    const message =
+      err instanceof Error && /sponsor register/i.test(err.message)
+        ? err.message
+        : 'Something went wrong loading the sponsor directory.';
+    res.status(500).json({ error: message });
   }
 });
 

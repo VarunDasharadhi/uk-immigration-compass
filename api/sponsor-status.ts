@@ -29,6 +29,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(200).json(data);
   } catch (err) {
     console.error('[/api/sponsor-status]', err);
-    res.status(500).json({ error: 'Something went wrong checking sponsor status.' });
+    res.setHeader('Cache-Control', 'no-store');
+    const plain = (aiService as { SPONSOR_REGISTER_UNAVAILABLE_MESSAGE?: string })
+      .SPONSOR_REGISTER_UNAVAILABLE_MESSAGE;
+    const message =
+      plain && err instanceof Error && err.message === plain
+        ? plain
+        : 'Something went wrong checking sponsor status.';
+    res.status(500).json({ error: message });
   }
 }

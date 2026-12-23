@@ -180,6 +180,9 @@ let directoryCache: DirectoryRow[] = [];
 function getDirectory(): DirectoryRow[] {
   const { entries, version } = aiService.getRegisterSnapshot();
   if (version !== builtForVersion) {
+    if (entries.length === 0) {
+      throw new Error('We could not load the sponsor register just now. Please try again shortly.');
+    }
     directoryCache = buildDirectory(entries, industryOf);
     builtForVersion = version;
   }

@@ -202,11 +202,11 @@ describe('queryDirectory', () => {
     });
     expect(queryDirectory({}).total).toBe(1);
 
-    // Version bump — rebuild reflects the new entries.
+    // Version bump to an empty register — refuses to build or cache an empty directory.
     mockGetRegisterSnapshot.mockReturnValue({
       version: 502,
       entries: [],
     });
-    expect(queryDirectory({}).total).toBe(0);
+    expect(() => queryDirectory({})).toThrow(/sponsor register/i);
   });
 });

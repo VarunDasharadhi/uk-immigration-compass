@@ -135,7 +135,7 @@ test('test_3_no_count_date_uses_plain_subtitle_and_no_old_warning', async () => 
   ).toBeInTheDocument();
   expect(screen.queryByText(/counted/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Signature counts as of/)).not.toBeInTheDocument();
-  expect(screen.getByText('Updated daily from UK Parliament data')).toBeInTheDocument();
+  expect(screen.getByText('From UK Parliament data')).toBeInTheDocument();
 });
 
 test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
@@ -165,4 +165,22 @@ test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
 
   const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
   expect(indexHtml).not.toMatch(/\blive\b/i);
+});
+
+
+test('test_13_petition_count_label_unknown_fresh_and_old_dates', async () => {
+  fetchPetitionsMock.mockResolvedValue(sampleResult([]));
+  render(<PetitionTracker />);
+  expect(await screen.findByText('From UK Parliament data')).toBeInTheDocument();
+  cleanup();
+
+  fetchPetitionsMock.mockResolvedValue(sampleResult([{ date: dayString(0), total: 200 }]));
+  render(<PetitionTracker />);
+  expect(await screen.findByText('Updated daily from UK Parliament data')).toBeInTheDocument();
+  cleanup();
+
+  fetchPetitionsMock.mockResolvedValue(sampleResult([{ date: dayString(4), total: 200 }]));
+  render(<PetitionTracker />);
+  expect(await screen.findByText('From UK Parliament data, not updated lately')).toBeInTheDocument();
+  cleanup();
 });

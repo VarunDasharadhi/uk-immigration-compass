@@ -146,7 +146,7 @@ function sameAsOf(reply: unknown): string | null {
 
 function replyFor(
   ask: Ask,
-  model: 'openai/gpt-oss-120b' | 'openai/gpt-oss-20b',
+  model: 'claude-haiku-5-5',
   user: string
 ): Promise<unknown | null> {
   return ask(model, {
@@ -169,11 +169,11 @@ export async function findSame(
   const candidates = candidatesFor(unit, cards);
   if (candidates.length === 0) return { result: 'new' };
 
-  if (!hasKey('openai/gpt-oss-120b') || !hasKey('openai/gpt-oss-20b')) {
+  if (ask === askModel && !hasKey('claude-haiku-5-5')) {
     throw new ModelError('fatal', 'fatal: missing API key');
   }
 
-  const first = await replyFor(ask, 'openai/gpt-oss-120b', sameUser(unit, candidates));
+  const first = await replyFor(ask, 'claude-haiku-5-5', sameUser(unit, candidates));
   const named = sameAsOf(first);
   if (named === null) return { result: 'unsure' };
   if (named === 'none') return { result: 'new' };
@@ -182,7 +182,7 @@ export async function findSame(
   if (index < 0) return { result: 'unsure' };
 
   const subset = [candidates[index], ...candidates.slice(index + 1, index + 3)];
-  const second = await replyFor(ask, 'openai/gpt-oss-20b', sameUser(unit, subset));
+  const second = await replyFor(ask, 'claude-haiku-5-5', sameUser(unit, subset));
   const confirmed = sameAsOf(second);
   if (confirmed === null) return { result: 'unsure' };
   if (confirmed !== named) return { result: 'unsure' };

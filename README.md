@@ -4,7 +4,7 @@ Live at https://uk-immigration-compass.vercel.app
 
 A free information site:
 
-- **News and rule changes** read from GOV.UK when you open the page, with titles and summaries copied word for word.
+- **News and rule changes** read from GOV.UK every night by our server, with official text shown word for word.
 - **Sponsor checker and directory** built on the GOV.UK register of licensed sponsors.
 - **Petitions** from the UK Parliament petitions API, with the date of the counts.
 
@@ -12,7 +12,7 @@ It is not legal advice.
 
 ## Optional AI summaries
 
-The nightly job can write short plain English summaries of GOV.UK documents with the Claude API. It is off unless `ANTHROPIC_API_KEY` is set. Each point must quote the source, code checks the quote, a second call can only remove points, and a monthly call cap applies. Summaries are labelled as AI written and can still be wrong.
+The nightly job sends public GOV.UK text to Anthropic to write short plain English summaries, check them and spot two pages about the same change. It is off unless `ANTHROPIC_API_KEY` is set. Each point must quote the source, code checks the quote, a second model can only remove points, and monthly write and check caps apply. Summaries are labelled as AI written and can still be wrong.
 
 ## Run locally
 

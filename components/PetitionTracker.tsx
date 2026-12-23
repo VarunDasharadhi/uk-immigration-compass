@@ -259,7 +259,11 @@ export const PetitionTracker: React.FC = () => {
                 Trending Right Now
             </h3>
             <span className="text-sm text-slate-500 dark:text-slate-400 hidden sm:block">
-              {countsAreOld ? 'From UK Parliament data, not updated lately' : 'Updated daily from UK Parliament data'}
+              {!countDate
+                ? 'From UK Parliament data'
+                : countsAreOld
+                  ? 'From UK Parliament data, not updated lately'
+                  : 'Updated daily from UK Parliament data'}
             </span>
         </div>
 

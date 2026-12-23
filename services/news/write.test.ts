@@ -11,11 +11,9 @@ import { WRITERS, writeCard, writerReady } from './write.js';
 const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
 
-const GROQ_KEY = 'test-groq-key';
 const ANTHROPIC_KEY = 'test-anthropic-key';
 
 function useKeys() {
-  process.env.GROQ_API_KEY = GROQ_KEY;
   process.env.ANTHROPIC_API_KEY = ANTHROPIC_KEY;
 }
 

@@ -6,10 +6,10 @@ const originalFetch = global.fetch;
 const mockPaths = [
   './cache.js',
   './aiService.js',
-  './explainNews.js',
+  './news/run.js',
   './alerts.js',
   './companiesHouse.js',
-  './newsWithExplanations.js',
+  './news/feed.js',
   './sponsorDirectory.js',
   './industryMapRefresh.js',
   './rateLimit.js',
@@ -126,7 +126,7 @@ test('test_6_cron_records_only_fulfilled_not_skipped_steps_and_write_error_chang
   const refreshPetitions = jest.fn();
   const refreshSponsorRegister = jest.fn();
   const refreshAllHistoryBuckets = jest.fn();
-  const runExplanations = jest.fn();
+  const runNews = jest.fn();
   const cacheGetFresh = jest.fn();
   const cacheSet = jest.fn();
 
@@ -135,7 +135,7 @@ test('test_6_cron_records_only_fulfilled_not_skipped_steps_and_write_error_chang
     refreshSponsorRegister,
     refreshAllHistoryBuckets,
   }));
-  jest.doMock('./explainNews.js', () => ({ runExplanations }));
+  jest.doMock('./news/run.js', () => ({ runNews }));
   jest.doMock('./cache.js', () => ({
     getFresh: cacheGetFresh,
     set: cacheSet,
@@ -152,7 +152,7 @@ test('test_6_cron_records_only_fulfilled_not_skipped_steps_and_write_error_chang
   refreshPetitions.mockResolvedValue({});
   refreshSponsorRegister.mockRejectedValue(new Error('register down'));
   refreshAllHistoryBuckets.mockResolvedValue(undefined);
-  runExplanations.mockResolvedValue({ explained: 0, skipped: 'no-key' });
+  runNews.mockResolvedValue({ added: 0, merged: 0, written: 0, held: 0, skipped: 'no-key' });
   cacheGetFresh.mockResolvedValue({ refreshSponsorRegister: '2026-01-01T00:00:00.000Z' });
   cacheSet.mockResolvedValue(undefined);
 
@@ -168,12 +168,12 @@ test('test_6_cron_records_only_fulfilled_not_skipped_steps_and_write_error_chang
   expect(written.refreshSponsorRegister).toBe('2026-01-01T00:00:00.000Z');
   expect(typeof written.refreshPetitions).toBe('string');
   expect(typeof written.refreshAllHistoryBuckets).toBe('string');
-  expect(written).not.toHaveProperty('explainNews');
+  expect(written).not.toHaveProperty('news');
 
   refreshPetitions.mockClear().mockResolvedValue({});
   refreshSponsorRegister.mockClear().mockResolvedValue(undefined);
   refreshAllHistoryBuckets.mockClear().mockResolvedValue(undefined);
-  runExplanations.mockClear().mockResolvedValue({ explained: 1, skipped: null });
+  runNews.mockClear().mockResolvedValue({ added: 1, merged: 0, written: 1, held: 0, skipped: null });
   cacheGetFresh.mockClear().mockResolvedValue({});
   cacheSet.mockClear().mockRejectedValue(new Error('redis write down'));
 
@@ -188,7 +188,7 @@ test('test_6_cron_records_only_fulfilled_not_skipped_steps_and_write_error_chang
       refreshPetitions: expect.any(String),
       refreshSponsorRegister: expect.any(String),
       refreshAllHistoryBuckets: expect.any(String),
-      explainNews: expect.any(String),
+      news: expect.any(String),
     })
   );
 });
@@ -198,7 +198,7 @@ function lastSuccessMap(overrides: Record<string, string> = {}) {
   return {
     refreshPetitions: new Date(now - 60 * 60 * 1000).toISOString(),
     refreshSponsorRegister: new Date(now - 49 * 60 * 60 * 1000).toISOString(),
-    explainNews: new Date(now - 100 * 60 * 60 * 1000).toISOString(),
+    news: new Date(now - 100 * 60 * 60 * 1000).toISOString(),
     ...overrides,
   };
 }
@@ -244,7 +244,7 @@ test('test_7_health_lists_stale_steps_on_both_api_health_and_server_js', async (
   const okBody = okRes.json.mock.calls[0][0];
   expect(okBody.status).toBe('ok');
   expect(okBody.stale).toEqual([]);
-  expect(okBody.lastSuccess.explainNews).toBe(freshData.explainNews);
+  expect(okBody.lastSuccess.news).toBe(freshData.news);
 
   cacheGetFresh.mockRejectedValue(new Error('redis down'));
   const errorRes = mockRes();
@@ -292,7 +292,7 @@ test('test_7_health_lists_stale_steps_on_both_api_health_and_server_js', async (
     unsubscribePage: jest.fn(),
   }));
   jest.doMock('./companiesHouse.js', () => ({ lookupCompany: jest.fn() }));
-  jest.doMock('./newsWithExplanations.js', () => ({ fetchNewsWithExplanations: jest.fn() }));
+  jest.doMock('./news/feed.js', () => ({ getFeed: jest.fn(), getArchive: jest.fn() }));
   jest.doMock('./sponsorDirectory.js', () => ({
     queryDirectory: jest.fn(),
     isValidIndustryId: jest.fn(),
@@ -386,13 +386,13 @@ test('test_10_cron_records_core_successes_before_running_explanations', async ()
   const refreshAllHistoryBuckets = jest.fn(async () => {
     events.push('history');
   });
-  const runExplanations = jest.fn(async () => {
-    events.push('explain');
-    return { explained: 1, skipped: null };
+  const runNews = jest.fn(async () => {
+    events.push('news');
+    return { added: 1, merged: 0, written: 1, held: 0, skipped: null };
   });
   const cacheGetFresh = jest.fn().mockResolvedValue({});
   const cacheSet = jest.fn(async (_key: string, value: any) => {
-    events.push(value && value.explainNews ? 'store:all' : 'store:core');
+    events.push(value && value.news ? 'store:all' : 'store:core');
   });
 
   jest.doMock('./aiService.js', () => ({
@@ -400,7 +400,7 @@ test('test_10_cron_records_core_successes_before_running_explanations', async ()
     refreshSponsorRegister,
     refreshAllHistoryBuckets,
   }));
-  jest.doMock('./explainNews.js', () => ({ runExplanations }));
+  jest.doMock('./news/run.js', () => ({ runNews }));
   jest.doMock('./cache.js', () => ({
     getFresh: cacheGetFresh,
     set: cacheSet,
@@ -420,8 +420,8 @@ test('test_10_cron_records_core_successes_before_running_explanations', async ()
   expect(res.status).not.toHaveBeenCalledWith(500);
   expect(refreshSponsorRegister).toHaveBeenCalledWith({ strict: true });
   expect(refreshAllHistoryBuckets).toHaveBeenCalledWith({ strict: true });
-  expect(events.indexOf('explain')).toBeGreaterThan(events.indexOf('store:core'));
-  expect(events.indexOf('store:all')).toBeGreaterThan(events.indexOf('explain'));
+  expect(events.indexOf('news')).toBeGreaterThan(events.indexOf('store:core'));
+  expect(events.indexOf('store:all')).toBeGreaterThan(events.indexOf('news'));
   const writes = cacheSet.mock.calls.map(call => call[1]);
   expect(writes).toHaveLength(2);
   expect(writes[0]).toEqual(
@@ -431,13 +431,13 @@ test('test_10_cron_records_core_successes_before_running_explanations', async ()
       refreshAllHistoryBuckets: expect.any(String),
     })
   );
-  expect(writes[0]).not.toHaveProperty('explainNews');
+  expect(writes[0]).not.toHaveProperty('news');
   expect(writes[1]).toEqual(
     expect.objectContaining({
       refreshPetitions: expect.any(String),
       refreshSponsorRegister: expect.any(String),
       refreshAllHistoryBuckets: expect.any(String),
-      explainNews: expect.any(String),
+      news: expect.any(String),
     })
   );
 });

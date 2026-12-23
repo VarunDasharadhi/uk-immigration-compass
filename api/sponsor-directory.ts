@@ -52,6 +52,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(200).json(data);
   } catch (err) {
     console.error('[/api/sponsor-directory]', err);
-    res.status(500).json({ error: 'Something went wrong loading the sponsor directory.' });
+    res.setHeader('Cache-Control', 'no-store');
+    const message =
+      err instanceof Error && /sponsor register/i.test(err.message)
+        ? err.message
+        : 'Something went wrong loading the sponsor directory.';
+    res.status(500).json({ error: message });
   }
 }

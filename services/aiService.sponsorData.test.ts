@@ -368,3 +368,26 @@ describe('shared movements cache write', () => {
     expect(redis.get).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe('empty register safety', () => {
+  it('test_14_empty_register_throws_plain_error_and_caches_nothing', async () => {
+    const { mod, cache } = await setup({ register: [], loadRegister: false });
+    cache.set.mockClear();
+    cache.setMany.mockClear();
+
+    await expect(mod.checkSponsor('Acme Ltd')).rejects.toThrow(
+      'We could not load the sponsor register just now. Please try again shortly.'
+    );
+    expect(cache.set).not.toHaveBeenCalled();
+    expect(cache.setMany).not.toHaveBeenCalled();
+
+    global.fetch = jest.fn(async (url: any) => {
+      if (String(url).includes('register-of-licensed-sponsors-workers')) {
+        return { ok: false, status: 503, text: async () => '' };
+      }
+      throw new Error('Unexpected fetch');
+    }) as unknown as typeof fetch;
+    await expect(mod.refreshSponsorRegister({ strict: true })).rejects.toThrow(/503/);
+  });
+});
