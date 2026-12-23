@@ -1,10 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { timingSafeEqual } from 'crypto';
-import { refreshUpdates, backfillThinCategories, refreshPetitions, refreshSponsorNews, refreshSponsorRegister, refreshAllHistoryBuckets } from '../../services/aiService.js';
-import { sendDigestIfDue } from '../../services/alerts.js';
+import { refreshPetitions, refreshSponsorRegister, refreshAllHistoryBuckets } from '../../services/aiService.js';
 
 if (!process.env.CRON_SECRET) {
-  console.warn('[Cron] CRON_SECRET is not set — /api/cron/refresh will reject all requests until it is configured.');
+  console.warn('[Cron] CRON_SECRET is not set, so /api/cron/refresh will reject all requests until it is configured.');
 }
 
 // Constant-time comparison so response timing can't be used to guess the
@@ -22,20 +21,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  try {
-    // backfillThinCategories reads the archive that refreshUpdates just
-    // wrote, so it must run after — everything else is independent.
-    await refreshUpdates();
-    await Promise.all([backfillThinCategories(), refreshPetitions(), refreshSponsorNews(), refreshSponsorRegister(), refreshAllHistoryBuckets()]);
-    // Digest last so it sees the feeds this run just refreshed. A digest
-    // failure must not fail the whole cron, so it is caught here.
-    const digest = await sendDigestIfDue().catch(err => {
-      console.error('[Cron] Email digest failed:', err);
-      return null;
-    });
-    res.json({ ok: true, ts: new Date().toISOString(), digest });
-  } catch (err) {
-    console.error('[Cron] Refresh failed:', err);
-    res.status(500).json({ error: 'Refresh failed', detail: String(err) });
+  const tasks: [string, () => Promise<unknown>][] = [
+    ['refreshPetitions', refreshPetitions],
+    ['refreshSponsorRegister', refreshSponsorRegister],
+    ['refreshAllHistoryBuckets', refreshAllHistoryBuckets],
+  ];
+  const results = await Promise.allSettled(tasks.map(([, refresh]) => refresh()));
+  const failed: string[] = [];
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      failed.push(tasks[i][0]);
+      console.error(`[Cron] ${tasks[i][0]} failed:`, result.reason);
+    }
+  });
+  if (failed.length > 0) {
+    return res.status(500).json({ ok: false, failed });
   }
+  return res.json({ ok: true, ts: new Date().toISOString(), news: 'paused' });
 }

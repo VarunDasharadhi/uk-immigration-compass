@@ -1,13 +1,10 @@
 import {
   alertsConfigured,
-  buildConfirmationEmail,
   buildDigestEmail,
   collectSentHashes,
   confirmSubscriber,
-  isValidEmail,
   selectDigestItems,
   sendDigestIfDue,
-  subscribe,
   unsubscribeByToken,
 } from './alerts';
 import { NewsItem, SponsorChangeItem } from '../types';
@@ -70,15 +67,7 @@ function makeUpdate(daysAfter: number, title = 'Skilled Worker salary threshold 
 
 const CHANGE: SponsorChangeItem = { company: 'Acme Ltd', town: 'Leeds', type: 'added', date: '2026-09-10' };
 
-describe('alerts: validation and configuration', () => {
-  it('accepts ordinary addresses and rejects junk', () => {
-    expect(isValidEmail('reader@example.co.uk')).toBe(true);
-    expect(isValidEmail('  Reader@Example.COM ')).toBe(true); // normalises, not validates raw case
-    expect(isValidEmail('not-an-email')).toBe(false);
-    expect(isValidEmail('missing-tld@')).toBe(false);
-    expect(isValidEmail('')).toBe(false);
-  });
-
+describe('alerts: configuration', () => {
   it('reports configured only when both Redis and a Resend key exist', () => {
     getRedisClientMock.mockReturnValue(makeRedis());
     process.env.RESEND_API_KEY = 're_test';
@@ -87,69 +76,6 @@ describe('alerts: validation and configuration', () => {
     expect(alertsConfigured()).toBe(false);
     getRedisClientMock.mockReturnValue(null);
     expect(alertsConfigured()).toBe(false);
-  });
-});
-
-describe('alerts: subscribe', () => {
-  let redis: ReturnType<typeof makeRedis>;
-  let send: jest.Mock;
-
-  beforeEach(() => {
-    redis = makeRedis();
-    getRedisClientMock.mockReturnValue(redis);
-    process.env.RESEND_API_KEY = 're_test';
-    send = fetchOk();
-    global.fetch = send as unknown as typeof fetch;
-  });
-
-  afterEach(() => {
-    delete process.env.RESEND_API_KEY;
-  });
-
-  it('rejects an invalid address with 400 and sends nothing', async () => {
-    const result = await subscribe('not-an-email');
-    expect(result.ok).toBe(false);
-    expect(result.code).toBe(400);
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('returns 503 when storage or sending is not configured', async () => {
-    getRedisClientMock.mockReturnValue(null);
-    const result = await subscribe('reader@example.com');
-    expect(result.code).toBe(503);
-  });
-
-  it('stores a pending record and emails a confirmation link for a new address', async () => {
-    const result = await subscribe('Reader@Example.com');
-
-    expect(result.ok).toBe(true);
-    const [key, field, value] = redis.hsetnx.mock.calls[0];
-    expect(key).toBe('alerts:subscribers');
-    expect(field).toBe('reader@example.com');
-    const record = JSON.parse(value);
-    expect(record.status).toBe('pending');
-    expect(record.token).toBeTruthy();
-
-    expect(send).toHaveBeenCalledTimes(1);
-    const body = JSON.parse((send.mock.calls[0][1] as RequestInit).body as string);
-    expect(body.to).toEqual(['reader@example.com']);
-    expect(body.html).toContain(encodeURIComponent(record.token));
-  });
-
-  it('tells an already-confirmed subscriber they are on the list and sends nothing', async () => {
-    redis.hget.mockResolvedValue(JSON.stringify({ status: 'confirmed', token: TOKEN, subscribedAt: '2026-09-01T00:00:00.000Z' }));
-    const result = await subscribe('reader@example.com');
-    expect(result.ok).toBe(true);
-    expect(result.message).toMatch(/already/i);
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('resends the confirmation for an address that never confirmed', async () => {
-    redis.hget.mockResolvedValue(pendingRecord());
-    const result = await subscribe('reader@example.com');
-    expect(result.ok).toBe(true);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(redis.hsetnx).not.toHaveBeenCalled();
   });
 });
 
@@ -292,13 +218,6 @@ describe('alerts: digest selection and email', () => {
     expect(text).not.toContain('\u2014');
   });
 
-  it('builds a confirmation email containing the link and no em dashes', () => {
-    const { subject, html, text } = buildConfirmationEmail('https://example.com/confirm?token=t');
-    expect(subject).toMatch(/confirm/i);
-    expect(html).toContain('https://example.com/confirm?token=t');
-    expect(text).toContain('https://example.com/confirm?token=t');
-    expect(html).not.toContain('\u2014');
-  });
 });
 
 describe('alerts: sendDigestIfDue', () => {

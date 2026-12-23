@@ -14,12 +14,11 @@ import compression from 'compression';
 import * as aiService from './services/aiService.js';
 import * as companiesHouse from './services/companiesHouse.js';
 import * as alerts from './services/alerts.js';
-import { checkRateLimit, clientKey } from './services/rateLimit.js';
 import { queryDirectory, isValidIndustryId } from './services/sponsorDirectory.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const distPath = path.resolve(__dirname, 'dist');
+const serverFile = fileURLToPath(import.meta.url);
+const serverDir = path.dirname(serverFile);
+const distPath = path.resolve(serverDir, 'dist');
 
 const PORT = process.env.PORT || 10000;
 const NODE_ENV = process.env.NODE_ENV || 'development';
@@ -82,18 +81,10 @@ app.get('/api/petitions', async (_req, res) => {
   }
 });
 
-app.post('/api/simplify', async (req, res) => {
-  const { complexText } = req.body || {};
-  if (!complexText?.trim()) {
-    return res.status(400).json({ error: 'complexText is required' });
-  }
-  try {
-    const data = await aiService.simplify(complexText);
-    res.json(data);
-  } catch (err) {
-    console.error('[/api/simplify]', err);
-    res.status(500).json({ error: 'Something went wrong simplifying the text.' });
-  }
+const LETTER_PAUSED_ERROR = 'The letter tool is switched off. To find a regulated immigration adviser, see https://www.gov.uk/find-an-immigration-adviser';
+
+app.post('/api/simplify', (_req, res) => {
+  res.status(410).json({ error: LETTER_PAUSED_ERROR });
 });
 
 app.get('/api/sponsor-status', async (req, res) => {
@@ -179,21 +170,8 @@ app.get('/api/company-lookup', async (req, res) => {
 // No dedicated api/alerts.ts: api/ is at Vercel Hobby's 12-function cap, so
 // these ride on the api/index.ts catch-all (this Express app) in production.
 
-app.post('/api/alerts/subscribe', async (req, res) => {
-  try {
-    // Sending a confirmation email has real per-request cost; fail open if the
-    // limiter itself errors, matching the pattern in api/company-lookup.ts.
-    const { allowed } = await checkRateLimit(`alerts:${clientKey(req)}`).catch(() => ({ allowed: true }));
-    if (!allowed) {
-      return res.status(429).json({ error: 'Too many requests. Please try again in a minute.' });
-    }
-    const result = await alerts.subscribe(String(req.body?.email || ''));
-    if (result.ok) return res.status(result.code).json({ ok: true, message: result.message });
-    return res.status(result.code).json({ error: result.message });
-  } catch (err) {
-    console.error('[/api/alerts/subscribe]', err);
-    res.status(500).json({ error: 'Something went wrong. Please try again.' });
-  }
+app.post('/api/alerts/subscribe', (_req, res) => {
+  res.status(410).json({ error: 'New email sign-ups are closed.' });
 });
 
 app.get('/api/alerts/confirm', async (req, res) => {

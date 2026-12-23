@@ -666,15 +666,6 @@ Only answer NEW if the candidate is a genuinely different policy decision, not j
 
 Answer with exactly one word: DUPLICATE or NEW. No explanation.`,
 
-  simplify: (text: string) => `You are an expert translator of legal jargon to plain English.
-Rewrite the following text so that a non-native English speaker or someone without a law degree can easily understand it.
-Keep the meaning accurate but change the tone to be helpful and clear.
-
-Text to simplify:
-"${text}"
-
-Return only the simplified text, no preamble.`,
-
   sponsorNews: `Search for "recently added to UK sponsor register" and "UK sponsor license revoked companies" from the last 30-60 days.
 
 Find companies that have been ADDED or REMOVED/REVOKED from the register.
@@ -974,18 +965,8 @@ export async function refreshSponsorNews(): Promise<SponsorNewsItem[]> {
 
 export async function getUpdates(): Promise<UpdatesResponse> {
   const cached = await cache.get('updates');
-  // Only serve a cached value that matches the current {items: NewsItem[]}
-  // contract. A stale pre-refactor value (the old {text, sources} shape) has no
-  // `items` array — ignore it and refresh so we never hand the client a shape it
-  // can't render. See services/aiService.getUpdates.test.ts.
   if (cached && Array.isArray(cached.items)) return cached;
-  if (!getApiKey()) return MOCK.updates;
-  try {
-    return await refreshUpdates();
-  } catch (err) {
-    console.error('[aiService] refreshUpdates failed:', err);
-    return MOCK.updates;
-  }
+  return { items: [], sources: [] };
 }
 
 // Full past-year archive for the "browse old updates" page — unlike
@@ -1008,14 +989,7 @@ export async function getPetitions(): Promise<PetitionsResult> {
 
 export async function getSponsorNews(): Promise<SponsorNewsItem[]> {
   const cached = await cache.get('sponsor-news');
-  if (cached) return cached;
-  if (!getApiKey()) return MOCK.sponsorNews;
-  try {
-    return await refreshSponsorNews();
-  } catch (err) {
-    console.error('[aiService] refreshSponsorNews failed:', err);
-    return MOCK.sponsorNews;
-  }
+  return cached || [];
 }
 
 // --- recent register movements (newest adds and removals from the ledger) ---
@@ -1114,15 +1088,6 @@ export async function invalidateRecentSponsorChanges(): Promise<void> {
   } catch (err) {
     console.error('[SponsorChanges] Shared cache invalidate failed:', err);
   }
-}
-
-export async function simplify(complexText: string): Promise<{ simplified: string }> {
-  if (!getApiKey()) return { simplified: `Simplified: ${complexText.substring(0, 200)}...` };
-  const { text } = await callFreeLane(
-    [{ role: 'user', content: PROMPTS.simplify(complexText) }],
-    2048
-  );
-  return { simplified: text || 'Could not simplify text.' };
 }
 
 // Builds a "Licensed" result from a confirmed register entry (or entries —
@@ -1580,11 +1545,8 @@ function msUntilNextMidnight(): number {
 
 async function runDailyRefresh(): Promise<void> {
   console.log('[Cache] Running daily midnight refresh...');
-  await refreshUpdates().catch(err => console.error('[Cache] refreshUpdates failed:', err));
   await Promise.allSettled([
-    backfillThinCategories(),
     refreshPetitions(),
-    refreshSponsorNews(),
     refreshSponsorRegister(),
     refreshAllHistoryBuckets(),
   ]);
@@ -1625,9 +1587,7 @@ export function initCache(): void {
     // On Vercel, the midnight cron job + Redis handle cache refresh; skip warm-up to avoid extra API calls.
     // On local/Render (no KV_REST_API_URL), warm up any feeds not yet in the disk cache.
     for (const [key, refreshFn] of [
-      ['updates', refreshUpdates],
       ['petitions', refreshPetitions],
-      ['sponsor-news', refreshSponsorNews],
     ] as [string, () => Promise<any>][]) {
       if (!cache.has(key)) {
         console.log(`[Cache] Cold start — fetching ${key} in background`);

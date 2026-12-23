@@ -9,26 +9,30 @@
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { Redis } from '@upstash/redis';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Vercel's filesystem is read-only except /tmp; use that in serverless environments
 const CACHE_DIR = process.env.VERCEL
   ? '/tmp/.cache'
-  : path.resolve(__dirname, '..', '.cache');
+  : path.resolve(process.cwd(), '.cache');
 const CACHE_FILE = path.join(CACHE_DIR, 'feeds.json');
+
+const isPreview = process.env.VERCEL_ENV === 'preview';
 
 // True when KV env vars are present (set by Vercel Upstash marketplace integration)
 const isRedis = Boolean(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN);
-const redis = isRedis
-  ? new Redis({ url: process.env.KV_REST_API_URL!, token: process.env.KV_REST_API_TOKEN! })
-  : null;
+const redis = isPreview
+  ? process.env.KV_REST_API_URL && process.env.KV_REST_API_READ_ONLY_TOKEN
+    ? new Redis({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_READ_ONLY_TOKEN })
+    : null
+  : isRedis
+    ? new Redis({ url: process.env.KV_REST_API_URL!, token: process.env.KV_REST_API_TOKEN! })
+    : null;
 
 // Shared with services/rateLimit.ts so rate limiting reuses this same Redis
 // connection instead of opening a second one.
 export function getRedisClient(): Redis | null {
-  return redis;
+  return isPreview ? null : redis;
 }
 
 interface CacheEntry {
@@ -39,7 +43,7 @@ interface CacheEntry {
 const store = new Map<string, CacheEntry>();
 
 export function load(): void {
-  if (isRedis) return; // Redis handles persistence on Vercel; no disk to read
+  if (isRedis || (isPreview && redis)) return; // Redis handles persistence on Vercel; no disk to read
   try {
     const raw = fs.readFileSync(CACHE_FILE, 'utf8');
     const parsed: Record<string, CacheEntry> = JSON.parse(raw);
@@ -93,6 +97,7 @@ export function has(key: string): boolean {
 export async function set(key: string, data: any): Promise<void> {
   const entry: CacheEntry = { data, savedAt: Date.now() };
   store.set(key, entry);
+  if (isPreview) return;
   if (redis) {
     try {
       await redis.set(key, JSON.stringify(entry));
@@ -114,6 +119,7 @@ export async function setMany(entries: Record<string, any>): Promise<void> {
   for (const [key, data] of Object.entries(entries)) {
     store.set(key, { data, savedAt: now });
   }
+  if (isPreview) return;
   if (redis) {
     try {
       const pipeline = redis.pipeline();

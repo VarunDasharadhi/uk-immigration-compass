@@ -73,21 +73,6 @@ export function alertsConfigured(): boolean {
   return Boolean(getRedisClient() && process.env.RESEND_API_KEY);
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-export function isValidEmail(raw: string): boolean {
-  const email = normaliseEmail(raw);
-  return email.length >= 6 && email.length <= 254 && EMAIL_RE.test(email);
-}
-
-function normaliseEmail(raw: string): string {
-  return String(raw || '').trim().toLowerCase();
-}
-
-function newToken(): string {
-  return crypto.randomBytes(24).toString('base64url');
-}
-
 // ─── Resend ──────────────────────────────────────────────────────────────────
 
 interface EmailContent {
@@ -112,12 +97,12 @@ async function sendEmail(to: string, content: EmailContent): Promise<boolean> {
       body: JSON.stringify({ from, to: [to], subject: content.subject, html: content.html, text: content.text }),
     });
     if (!res.ok) {
-      console.error(`[Alerts] Resend rejected email to ${to}: ${res.status} ${await res.text()}`);
+      console.error(`[Alerts] Resend rejected email: HTTP ${res.status}`);
       return false;
     }
     return true;
   } catch (err) {
-    console.error(`[Alerts] Resend request failed for ${to}:`, err);
+    console.error(`[Alerts] Resend request failed: ${err instanceof Error ? err.name : 'error'}`);
     return false;
   }
 }
@@ -154,42 +139,6 @@ function emailShell(title: string, bodyHtml: string, footerHtml: string): string
     </table>
   </body>
 </html>`;
-}
-
-function linkStyle(): string {
-  return 'color:#1d4ed8;';
-}
-
-export function buildConfirmationEmail(confirmUrl: string): EmailContent {
-  const title = 'Confirm your email alerts';
-  const body = `
-    <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-      Someone signed this email address up for change alerts from ${SITE_NAME}.
-      Confirm below and we will send one short email a day, and only on days
-      when something actually changes.
-    </p>
-    <p style="margin:0 0 20px;">
-      <a href="${confirmUrl}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:bold;padding:12px 24px;border-radius:8px;">Confirm my subscription</a>
-    </p>
-    <p style="margin:0;font-size:13px;color:#64748b;line-height:1.6;">
-      If the button does not work, paste this link into your browser:<br>
-      <a href="${confirmUrl}" style="${linkStyle()}">${confirmUrl}</a>
-    </p>`;
-  const footer = `You are receiving this because someone used this address on ${SITE_NAME}.
-    If it was not you, ignore this email and nothing further will happen.`;
-  return {
-    subject: `Confirm your ${SITE_NAME} email alerts`,
-    html: emailShell(title, body, footer),
-    text: [
-      `Confirm your ${SITE_NAME} email alerts`,
-      '',
-      'Someone signed this email address up for change alerts from UK Immigration Compass.',
-      'Confirm here:',
-      confirmUrl,
-      '',
-      'If it was not you, ignore this email and nothing further will happen.',
-    ].join('\n'),
-  };
 }
 
 // ─── digest content ──────────────────────────────────────────────────────────
@@ -374,61 +323,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// ─── subscribe / confirm / unsubscribe ───────────────────────────────────────
-
-export interface AlertsResult {
-  ok: boolean;
-  code: number;
-  message: string;
-}
-
-const NOT_CONFIGURED: AlertsResult = {
-  ok: false,
-  code: 503,
-  message: 'Email alerts are not available right now. Please try again later.',
-};
-
-async function readSubscriber(redis: Redis, email: string): Promise<SubscriberRecord | null> {
-  return parseRecord(await redis.hget(SUBSCRIBERS_KEY, email));
-}
-
-export async function subscribe(rawEmail: string): Promise<AlertsResult> {
-  const email = normaliseEmail(rawEmail);
-  if (!isValidEmail(email)) {
-    return { ok: false, code: 400, message: 'Enter a valid email address.' };
-  }
-  const redis = getRedisClient();
-  if (!redis || !process.env.RESEND_API_KEY) return NOT_CONFIGURED;
-
-  const existing = await readSubscriber(redis, email);
-  if (existing?.status === 'confirmed') {
-    return { ok: true, code: 200, message: 'This address is already on the list.' };
-  }
-
-  const token = existing?.token ?? newToken();
-  if (!existing) {
-    const record: SubscriberRecord = { status: 'pending', token, subscribedAt: new Date().toISOString() };
-    const created = await redis.hsetnx(SUBSCRIBERS_KEY, email, JSON.stringify(record));
-    if (!created) {
-      // Lost a race with a parallel subscribe; re-read and treat as repeat.
-      const raced = await readSubscriber(redis, email);
-      if (raced?.status === 'confirmed') {
-        return { ok: true, code: 200, message: 'This address is already on the list.' };
-      }
-      return sendConfirmation(email, raced?.token ?? token);
-    }
-  }
-  return sendConfirmation(email, token);
-}
-
-function sendConfirmation(email: string, token: string): Promise<AlertsResult> {
-  const confirmUrl = `${SITE_URL}/api/alerts/confirm?token=${encodeURIComponent(token)}`;
-  return sendEmail(email, buildConfirmationEmail(confirmUrl)).then(sent =>
-    sent
-      ? { ok: true, code: 200, message: 'Check your inbox and click the confirm link to finish subscribing.' }
-      : { ok: false, code: 502, message: 'We could not send the confirmation email. Please try again later.' }
-  );
-}
+// ─── confirm / unsubscribe ───────────────────────────────────────────────────
 
 async function findByToken(redis: Redis, token: string): Promise<{ email: string; record: SubscriberRecord } | null> {
   if (!token) return null;
@@ -553,7 +448,7 @@ function responsePage(title: string, message: string): string {
 
 const CONFIRMED_PAGE = responsePage(
   'Subscription confirmed',
-  'You are on the list. On days when rules or the sponsor register change, we will send you one short email.'
+  'You are on the list. Email alerts are paused, so we are not sending any emails at the moment.'
 );
 const BAD_TOKEN_PAGE = responsePage(
   'Link no longer valid',
@@ -561,7 +456,7 @@ const BAD_TOKEN_PAGE = responsePage(
 );
 const UNSUBSCRIBED_PAGE = responsePage(
   'Unsubscribed',
-  'You will not receive any more alerts. If you change your mind, you can sign up again on the site.'
+  'You will not receive any more alerts.'
 );
 
 export function confirmationPage(): string {

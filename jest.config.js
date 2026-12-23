@@ -1,9 +1,18 @@
+import path from 'path';
+
+const importMetaPluginPath = path.resolve(process.cwd(), 'scripts/jest-import-meta-plugin.cjs');
+
 export default {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
+  maxWorkers: 2,
   roots: ['<rootDir>'],
   testMatch: ['**/__tests__/**/*.ts?(x)', '**/?(*.)+(spec|test).ts?(x)'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
+  transform: {
+    '^.+\\.tsx?$': ['ts-jest', {}],
+    '^.+\\.jsx?$': ['babel-jest', { plugins: ['@babel/plugin-transform-modules-commonjs', importMetaPluginPath] }],
+  },
   moduleNameMapper: {
     // Strip the .js extension from ESM-style relative imports so ts-jest can
     // resolve the .ts source (e.g. './cache.js' -> './cache').

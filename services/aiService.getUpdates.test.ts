@@ -29,8 +29,7 @@ describe('getUpdates cache-shape guard', () => {
   beforeEach(() => {
     jest.resetModules();
     mockCacheGet.mockReset();
-    // No API key → on a cache miss/invalid, getUpdates falls back to MOCK.updates
-    // (which is correctly shaped) instead of making a live OpenRouter call.
+    // No API key, and getUpdates never calls an AI lane.
     delete process.env.OPENROUTER_API_KEY;
   });
 
