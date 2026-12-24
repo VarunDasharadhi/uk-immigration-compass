@@ -18,7 +18,7 @@ export const TermsOfService: React.FC = () => {
         <h1 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mb-4">
           Terms of Use
         </h1>
-        <p className="text-slate-500 dark:text-slate-400">Last updated 23 December 2026</p>
+        <p className="text-slate-500 dark:text-slate-400">Last updated 24 December 2026</p>
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-lg shadow-slate-200/50 dark:shadow-black/30 border border-slate-200 dark:border-slate-700 p-6 md:p-10">
@@ -41,6 +41,8 @@ export const TermsOfService: React.FC = () => {
           </p>
           <p>
             Plain English summaries of GOV.UK documents are written by AI and can be wrong.
+            The Jargon Buster uses AI to explain the wording of a text in plain English and
+            can get things wrong.
           </p>
         </Section>
 

@@ -35,6 +35,29 @@ export function getRedisClient(): Redis | null {
   return isPreview ? null : redis;
 }
 
+// Dedicated client for the Jargon Buster counters. Preview can use writable
+// counters only when explicitly switched on, and writes under its own prefix.
+export function getCounterClient(): { client: Redis; prefix: string } | null {
+  const url = process.env.KV_REST_API_URL;
+  if (!url) return null;
+  const preview = process.env.VERCEL_ENV === 'preview';
+  if (preview) {
+    if (process.env.PREVIEW_LETTER_COUNTERS !== '1') return null;
+    const token = process.env.KV_REST_API_TOKEN;
+    if (!token) return null;
+    return {
+      client: new Redis({ url, token }),
+      prefix: 'preview:',
+    };
+  }
+  const token = process.env.KV_REST_API_TOKEN;
+  if (!token) return null;
+  return {
+    client: new Redis({ url, token }),
+    prefix: '',
+  };
+}
+
 // Raw clients for the sponsor store (values are gzip+base64 strings and must
 // never be auto-deserialised). One lazy client per read/write mode.
 const SPONSOR_CLIENTS: Partial<Record<'read' | 'write', { client: Redis; prefix: string }>> = {};

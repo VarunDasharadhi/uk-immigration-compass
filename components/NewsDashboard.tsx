@@ -266,7 +266,10 @@ export const NewsDashboard: React.FC = () => {
                 What does &quot;leave to remain&quot; mean?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                It means permission to stay in the UK for a limited time.
+                It means permission to stay in the UK for a limited time, or with no time
+                limit if it is indefinite leave to remain. Paste the wording of a Home
+                Office letter into the Legal Jargon Buster and terms like this are
+                explained in plain English.
               </p>
             </details>
             <details className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 p-4">

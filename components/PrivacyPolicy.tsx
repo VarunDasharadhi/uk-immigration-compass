@@ -20,7 +20,7 @@ function newsSentence(): string {
   const cloudflare = listed.some(id => id.startsWith('@cf/'));
   const openRouter = listed.some(id => OPENROUTER_IDS.has(id));
   if (!cloudflare && !openRouter) {
-    return 'Public GOV.UK text is sent to Anthropic, an AI company, to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent.';
+    return 'public GOV.UK text is sent to Anthropic, an AI company, to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent for this.';
   }
   const names = ['Anthropic'];
   if (cloudflare) names.push('Cloudflare');
@@ -29,7 +29,7 @@ function newsSentence(): string {
     names.length === 2
       ? `${names[0]} and ${names[1]}`
       : `${names[0]}, ${names[1]} and ${names[2]}`;
-  return `Public GOV.UK text is sent to ${joined} to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent.`;
+  return `public GOV.UK text is sent to ${joined} to write the plain English summaries, check them and spot two pages about the same change. No visitor data is sent for this.`;
 }
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
@@ -49,7 +49,7 @@ export const PrivacyPolicy: React.FC = () => {
         <h1 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mb-4">
           Privacy Policy
         </h1>
-        <p className="text-slate-500 dark:text-slate-400">Last updated 23 December 2026</p>
+        <p className="text-slate-500 dark:text-slate-400">Last updated 24 December 2026</p>
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-lg shadow-slate-200/50 dark:shadow-black/30 border border-slate-200 dark:border-slate-700 p-6 md:p-10">
@@ -71,13 +71,15 @@ export const PrivacyPolicy: React.FC = () => {
           <p>
             <strong>IP address, to prevent abuse.</strong> When you use the sponsor checker or
             the sponsor directory, your IP address is kept in our database for a few minutes
-            to limit how many requests one visitor can make. Our host, Vercel, also keeps
-            standard server logs.
+            to limit how many requests one visitor can make. For the Jargon Buster we keep a
+            scrambled code made from your IP address for up to a day, to limit how much one
+            visitor can use it. Our host, Vercel, also keeps standard server logs.
           </p>
           <p>
-            <strong>Company names you search for.</strong> They are saved in our database so
-            results load faster, without your name or IP address, and are sent to Companies
-            House to look up the company. Do not type personal details into the search box.
+            <strong>Company names you search for.</strong> They are sent to Companies House
+            to look up the company. The company name and that answer are saved in our database
+            so it loads faster next time, without your name or IP address. Do not type
+            personal details into the search box.
           </p>
           <p>
             <strong>Email addresses from earlier sign-ups.</strong> We are not sending any
@@ -89,10 +91,26 @@ export const PrivacyPolicy: React.FC = () => {
           </p>
         </Section>
 
-        <Section title="The letter tool">
+        <Section title="The Legal Jargon Buster">
           <p>
-            It is switched off, so this site no longer takes letters or sends text to an AI
-            service.
+            When you paste text and press the button, our server blanks email addresses,
+            phone numbers and Home Office style reference numbers it recognises, then sends
+            the rest to Anthropic, an AI company in the United States, to write the
+            explanation. It cannot recognise everything, so remove names, reference numbers
+            and addresses first. We do not store or log the text or the answer.
+          </p>
+          <p>
+            Anthropic says it deletes API text within 30 days, may keep text its systems
+            flag as breaking its usage policy for up to 2 years, or longer where the law
+            requires, and does not use it to train its models by default.{' '}
+            <a
+              href="https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+            >
+              How long Anthropic keeps API text
+            </a>.
           </p>
         </Section>
 
@@ -113,7 +131,7 @@ export const PrivacyPolicy: React.FC = () => {
             Immigration Rules changes are read from GOV.UK every night by our server. These are
             public datasets; we don't add any personal data from visitors into these sources.
           </p>
-          <p>{newsSentence()}</p>
+          <p>For the nightly news summaries: {newsSentence()}</p>
         </Section>
 
         <Section title="Changes to this policy">

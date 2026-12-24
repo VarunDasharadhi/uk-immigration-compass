@@ -41,6 +41,7 @@ jest.mock('../services/apiClient', () => ({
       sources: [],
       signatureHistory: [],
     }),
+    simplifyText: jest.fn(),
     checkSponsor: jest.fn(),
     lookupCompany: jest.fn(),
   },
@@ -196,24 +197,21 @@ test('test_3_no_status_cards_or_feed_fetch', async () => {
   }
 });
 
-test('test_4_letter_page_switched_off', async () => {
+test('test_4_letter_page_is_back', async () => {
   fetchMock.mockClear();
   const { container } = await renderAt('/#/jargon-buster');
   expect(screen.getByRole('heading', { name: 'Legal Jargon Buster' })).toBeInTheDocument();
   expect(container.textContent || '').toContain(
-    "Received a confusing Home Office letter, or stuck on a clause you can't unpick? This tool is switched off for now, but a regulated adviser can help."
+    "Received a confusing Home Office letter, or stuck on a clause you can't unpick? Paste it below and we'll turn the legalese into plain, human English."
   );
-  expect(container.textContent || '').toContain('Help with a letter');
-  expect(
-    container.textContent || ''
-  ).toContain('The letter tool is switched off. To get help with a letter, find a regulated immigration adviser on GOV.UK.');
-  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.textContent || '').toContain('Official text');
+  expect(container.textContent || '').toContain('0 of 8000 characters');
+  expect(container.textContent || '').toContain(
+    'Remove your name, reference numbers and address first. The text is sent to Anthropic, an AI company, to write the explanation. We do not store it.'
+  );
+  expect(container.querySelector('textarea')).not.toBeNull();
   expect(container.querySelector('input')).toBeNull();
-
-  const link = screen.getByRole('link', { name: 'find a regulated immigration adviser' });
-  expect(link).toHaveAttribute('href', 'https://www.gov.uk/find-an-immigration-adviser');
-  expect(link).toHaveAttribute('target', '_blank');
-  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(container.textContent || '').not.toContain('switched off');
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

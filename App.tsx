@@ -599,7 +599,7 @@ const MainApp: FC = () => {
     [Tab.SIMPLIFIER]: {
       title: 'Immigration Jargon Buster',
       description:
-        'The letter tool is switched off. Find a regulated immigration adviser on GOV.UK.',
+        'Paste a Home Office letter or immigration clause and get a plain English explanation of the wording, written by AI. Free.',
     },
     [Tab.PRIVACY]: {
       title: 'Privacy Policy',

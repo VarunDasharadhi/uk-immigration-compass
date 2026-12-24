@@ -135,10 +135,12 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test('test_1_letter_route_paused', async () => {
-  const letterError = 'The letter tool is switched off. To find a regulated immigration adviser, see https://www.gov.uk/find-an-immigration-adviser';
+test('test_1_letter_route_is_back', async () => {
+  const unavailable = 'The Jargon Buster is not available right now. The Home Office explains many of these terms on GOV.UK.';
 
   freshModules();
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.CRON_SECRET;
   const apiRate = makeRateMock();
   const apiAi = makeAiMock();
   jest.doMock('./rateLimit.js', () => apiRate);
@@ -146,23 +148,31 @@ test('test_1_letter_route_paused', async () => {
   const fetchSpy = jest.fn();
   global.fetch = fetchSpy as unknown as typeof fetch;
   const handler = (await import('../api/simplify.js')).default;
+  const getRes = mockRes();
+  await handler({ method: 'GET', headers: {} } as any, getRes as any);
+  expect(getRes.status).toHaveBeenCalledWith(405);
+  expect(getRes.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+
   const res = mockRes();
   await handler({ method: 'POST', body: { complexText: 'Complex words' }, headers: {} } as any, res as any);
-  expect(res.status).toHaveBeenCalledWith(410);
-  expect(res.json).toHaveBeenCalledWith({ error: letterError });
+  expect(res.status).toHaveBeenCalledWith(503);
+  expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  expect(res.json).toHaveBeenCalledWith({ error: unavailable });
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(apiRate.checkRateLimit).not.toHaveBeenCalled();
   expect(apiAi.simplify).not.toHaveBeenCalled();
 
   freshModules();
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.CRON_SECRET;
   const fetchSpy2 = jest.fn();
   global.fetch = fetchSpy2 as unknown as typeof fetch;
   const server = await loadServer();
   const started = await startApp(server.app);
   try {
     const response = await httpRequest(started.port, 'POST', '/api/simplify', { complexText: 'Complex words' });
-    expect(response.status).toBe(410);
-    expect(JSON.parse(response.body)).toEqual({ error: letterError });
+    expect(response.status).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({ error: unavailable });
     expect(fetchSpy2).not.toHaveBeenCalled();
     expect(server.rate.checkRateLimit).not.toHaveBeenCalled();
     expect(server.ai.simplify).not.toHaveBeenCalled();

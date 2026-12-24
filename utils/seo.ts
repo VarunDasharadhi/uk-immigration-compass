@@ -27,7 +27,7 @@ const FAQ_SCHEMA = {
       name: 'What does leave to remain mean?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'It means permission to stay in the UK for a limited time.',
+        text: 'It means permission to stay in the UK for a limited time, or with no time limit if it is indefinite leave to remain. Paste the wording of a Home Office letter into the Legal Jargon Buster and terms like this are explained in plain English.',
       },
     },
     {

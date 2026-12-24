@@ -262,19 +262,19 @@ test('archive search and category filters narrow the cards and the detail modal 
   expect(screen.getByText('Family visa archive summary.')).toBeInTheDocument();
 });
 
-test('jargon buster has no textarea and links to a regulated adviser on GOV.UK', () => {
+test('jargon buster has a textarea and the privacy note', () => {
   const { container } = render(<SimplifierTool />);
 
   expect(screen.getByRole('heading', { name: 'Legal Jargon Buster' })).toBeInTheDocument();
-  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.querySelector('textarea')).not.toBeNull();
   expect(
     container.textContent || ''
   ).toContain(
-    "Received a confusing Home Office letter, or stuck on a clause you can't unpick? This tool is switched off for now, but a regulated adviser can help."
+    "Received a confusing Home Office letter, or stuck on a clause you can't unpick? Paste it below and we'll turn the legalese into plain, human English."
   );
-  expect(container.textContent || '').toContain('Help with a letter');
-  const link = screen.getByRole('link', { name: 'find a regulated immigration adviser' });
-  expect(link).toHaveAttribute('href', 'https://www.gov.uk/find-an-immigration-adviser');
+  expect(container.textContent || '').toContain(
+    'Remove your name, reference numbers and address first. The text is sent to Anthropic, an AI company, to write the explanation. We do not store it.'
+  );
 });
 
 

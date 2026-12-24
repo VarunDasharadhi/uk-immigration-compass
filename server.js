@@ -18,6 +18,7 @@ import { getFeed, getArchive } from './services/news/feed.js';
 import { queryDirectoryFromStore, isValidIndustryId } from './services/sponsorDirectory.js';
 import { sponsorCacheControl } from './services/edgeCache.js';
 import * as cache from './services/cache.js';
+import { simplifyHandler } from './services/jargon.js';
 
 const serverFile = fileURLToPath(import.meta.url);
 const serverDir = path.dirname(serverFile);
@@ -123,11 +124,7 @@ app.get('/api/petitions', async (_req, res) => {
   }
 });
 
-const LETTER_PAUSED_ERROR = 'The letter tool is switched off. To find a regulated immigration adviser, see https://www.gov.uk/find-an-immigration-adviser';
-
-app.post('/api/simplify', (_req, res) => {
-  res.status(410).json({ error: LETTER_PAUSED_ERROR });
-});
+app.all('/api/simplify', (req, res) => simplifyHandler(req, res));
 
 app.get('/api/sponsor-status', async (req, res) => {
   const companyName = String(req.query.companyName || '').trim();

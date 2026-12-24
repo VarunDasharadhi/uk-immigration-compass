@@ -129,6 +129,16 @@ class ApiClient {
   }
 
   /**
+   * Simplify legal text
+   */
+  async simplifyText(complexText: string): Promise<{ simplified: string }> {
+    return this.fetch<{ simplified: string }>('/api/simplify', {
+      method: 'POST',
+      body: JSON.stringify({ complexText }),
+    });
+  }
+
+  /**
    * Check sponsor status
    */
   async checkSponsor(companyName: string, town?: string): Promise<SponsorCheckResult> {
