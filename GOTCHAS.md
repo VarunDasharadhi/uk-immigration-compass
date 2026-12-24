@@ -37,3 +37,5 @@ rediscovered the hard way; you only pay for the detail when it is actually relev
 - Free-text event, effective, expiry or policy dates must never drive sitemap `lastmod`; use a
   build-bounded `createdAt` or a genuinely later `updatedAt`, with build time as the fallback.
 - The sponsor history tracker buckets by the first two letters or digits, and a 404 bucket means empty (cache ''), not missing.
+- One Upstash request may carry at most 10 MB and the free plan (shared with two other projects) 10 GB a month: the raw history ledger is 79 MB, so store it gzipped (`history-gz:v1`) and never read it all in a visitor's request.
+- `@upstash/ratelimit` lets a request through when Redis is slow; anything that spends money uses its own counters (`services/jargon.ts`).

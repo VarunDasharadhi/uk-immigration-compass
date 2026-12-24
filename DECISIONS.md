@@ -36,3 +36,8 @@ saying so rather than editing the old one.
 - 2026-12-23: The backup page reader may rotate between the keys it is given; free use only, a cap per night, off when no key is set. Why: the owner decided it.
 - 2026-12-23: Every written card is also asked what deadline, limit or consequence it left out, and the parts of one Bill share one card unless a part has its own rules or start date. Why: the Skilled Worker settlement card passed every check while leaving out that the five year chance is one-off, because the checks only tested what was written.
 - 2026-12-23: The sponsor page shows no totals for a day's register changes. Why: the source recorded 22 December twice (01:03 and 23:37 UTC) and our copy fell between, so the same day gave 92 and 158 or 140 and 194.
+
+## 2026-12-24
+
+- 2026-12-24: The Legal Jargon Buster is back, reversing the 23 December switch-off. Why: the owner wants it kept; it now goes only to Claude with the site's own key, blanks personal references first, explains wording without advice, and has visitor, daily and monthly limits that fail closed.
+- 2026-12-24: Sponsor searches read a copy prepared by the nightly job, and the edge keeps an answer for at most an hour and never past midnight UTC. Why: each new server instance downloaded the whole register and read 79 MB of history before its first answer (12.6 seconds), and a removed company could show as licensed for days.

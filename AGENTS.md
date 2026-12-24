@@ -20,7 +20,7 @@ unexpected happens: `C:\Users\varun\.agents\PROTOCOL.md`.
 
 ## Stack and run commands
 
-React 18 + Vite + TypeScript frontend. Express (`server.js`) serves it locally; Vercel functions (`api/`) serve it in production. The only AI is the nightly news job (`services/news/`), which calls the Claude API: Sonnet writes, Haiku checks. It is off unless `ANTHROPIC_API_KEY` is set, and page views never call a model. Not Firebase or GCP: `firebase.json` is unused and Firebase Hosting was removed (see `.github/workflows`).
+React 18 + Vite + TypeScript frontend. Express (`server.js`) serves it locally; Vercel functions (`api/`) serve it in production. AI is used in two places, both off unless `ANTHROPIC_API_KEY` is set: the nightly news job (`services/news/`, Sonnet writes, Haiku checks) and the Jargon Buster (`services/jargon.ts`, Haiku, only when a visitor presses the button). Not Firebase or GCP: `firebase.json` is unused and Firebase Hosting was removed (see `.github/workflows`).
 
 Commands: `npm install`, `npm run dev`, `npm test`, `npm run type-check`, `npm run lint`.
 

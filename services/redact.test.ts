@@ -81,3 +81,10 @@ test('finishes hostile 8000 character inputs quickly', () => {
     expect(performance.now() - started).toBeLessThan(50);
   }
 });
+
+test('money and dates next to other numbers are never read as a phone number', () => {
+  for (const text of ['2026-09-03 2026-10-04', 'held £10,000 03 09 2026 and 28 days', '01 02 2026 to 05 06 2026']) {
+    expect(redactPersonal(text)).toBe(text);
+  }
+  expect(redactPersonal('Tel: (020) 7946 0958')).toBe('Tel: [phone number removed]');
+});

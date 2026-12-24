@@ -11,8 +11,8 @@ deleting it. Never describe uncommitted work here, `git status` covers that live
 
 UK Immigration Compass: official GOV.UK immigration news and rule changes, a sponsor-license
 checker, a browsable, industry-filterable sponsor directory and Parliament petitions. React 18 + Vite + TypeScript
-frontend, Express (`server.js`) locally, Vercel functions (`api/`) in production. The only AI is
-the nightly news job (`services/news/`), off unless `ANTHROPIC_API_KEY` is set. No Firebase or GCP dependency despite the leftover
+frontend, Express (`server.js`) locally, Vercel functions (`api/`) in production. AI is used by the
+nightly news job (`services/news/`) and the Jargon Buster, both off unless `ANTHROPIC_API_KEY` is set. No Firebase or GCP dependency despite the leftover
 `firebase.json`, that path was removed. Has its own GitHub remote, `main` branch.
 
 ## Where the code stands
@@ -32,8 +32,14 @@ Branch for review (cut from `main` on 2026-12-23; check git for whether it is me
 - Backup page reader (Firecrawl, then Apify) is off until its keys are set.
 - Sponsor movements show names and a date but no totals: the source records the register more than
   once on some days, so a total depends on when our copy was made.
-- The letter tool and email sign-ups are off and no digest is sent, so the email notes below are
-  history. Preview deploys only read the shared cache.
+- Sponsors: the nightly job writes a versioned copy to Redis (`sponsor-store:v1:*`: exact-name
+  shards, name lists by first letter, directory, sidebar list), checks it and switches a pointer.
+  Visitors read only that; GOV.UK is downloaded in a request only while no copy exists. Second try
+  at 01:00 UTC (`?step=sponsors`, skips when today's copy exists).
+- Jargon Buster: on, Claude Haiku 5.5 only (`services/jargon.ts`), needs `ANTHROPIC_API_KEY`,
+  `CRON_SECRET` and Redis, else it says it is not available. Monthly stop 1 dollar.
+- Email sign-ups are off and no digest is sent, so the email notes below are history. Preview
+  deploys only read the shared cache, except keys starting `preview:` when a flag allows it.
 
 `origin/main` includes the reviewed archive indexing fix `cbd22d4` and its deployment
 checkpoint (2026-09-24). The 2026-09-13 baseline recorded per-page view analytics, the
@@ -115,4 +121,4 @@ English, no em dashes, professional navy look (bright cyan and flag colours both
 Verification gate: `npm test` (jest), `npm run type-check` (`tsc --noEmit`), `npm run lint`
 (`eslint src --ext .ts,.tsx`). All three are real, codified npm scripts.
 
-Last verified: 2026-12-23 (news and sponsor parts; the rest 2026-09-24)
+Last verified: 2026-12-24 (news, sponsor and Jargon Buster parts; the rest 2026-09-24)
