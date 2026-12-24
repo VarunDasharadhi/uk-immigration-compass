@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { legalName } from '../utils/legalName';
 import { pageview, track } from '@vercel/analytics';
 import { apiClient } from '../services/apiClient';
 import { SponsorCheckResult, SponsorMovements } from '../types';
@@ -92,7 +93,16 @@ export const SponsorChecker: React.FC = () => {
     setCompanyLookup(null);
     setCompanyLookupLoading(true);
     apiClient.lookupCompany(result!.companyName)
-      .then((data) => { if (!cancelled) setCompanyLookup(data); })
+      .then((data) => {
+        if (cancelled) return;
+        // A name with no company form can belong to several bodies, so the Companies House
+        // match only counts when its address is in the register's town.
+        const town = result!.town.trim().toLowerCase();
+        const sameBody =
+          legalName(result!.companyName).form !== '' ||
+          (town !== '' && (data?.registeredOfficeAddress ?? '').toLowerCase().includes(town));
+        setCompanyLookup(sameBody ? data : null);
+      })
       .catch(() => { if (!cancelled) setCompanyLookup(null); })
       .finally(() => { if (!cancelled) setCompanyLookupLoading(false); });
     return () => { cancelled = true; };

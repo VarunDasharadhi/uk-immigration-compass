@@ -86,4 +86,30 @@ describe('SponsorChecker town choices', () => {
     );
     expect(await screen.findByText('Riverside Practice (Leeds)')).toBeInTheDocument();
   });
+
+  it.each([
+    ['Riverside Practice', 'Inveresk Road, Musselburgh, EH21 7BP', false],
+    ['Riverside Practice', '1 High Street, Leeds, LS1 1AA', true],
+    ['Riverside Practice Ltd', 'Inveresk Road, Musselburgh, EH21 7BP', true],
+  ])('shows the Companies House address for %s at %s: %s', async (companyName, address, shown) => {
+    const user = userEvent.setup();
+    (apiClient.checkSponsor as jest.Mock).mockResolvedValueOnce({ ...LEEDS_RESULT, companyName });
+    (apiClient.lookupCompany as jest.Mock).mockResolvedValueOnce({
+      companiesHouseUrl: 'https://find-and-update.company-information.service.gov.uk/company/1',
+      natureOfBusiness: ['Test business line'],
+      registeredOfficeAddress: address,
+    });
+    render(<SponsorChecker />);
+    await user.type(screen.getByPlaceholderText(/Acme Solutions Ltd/i), companyName);
+    await user.click(screen.getByRole('button', { name: /Verify Licence Status/i }));
+    await screen.findByText('Active Sponsor Licence');
+    if (shown) {
+      expect(await screen.findByText(address)).toBeInTheDocument();
+    } else {
+      await waitFor(() => expect(apiClient.lookupCompany).toHaveBeenCalled());
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(screen.queryByText(address)).not.toBeInTheDocument();
+      expect(screen.queryByText('Test business line')).not.toBeInTheDocument();
+    }
+  });
 });
