@@ -1211,13 +1211,17 @@ describe('history bucket reads with a hash client', () => {
         data: { company: 'Hash Alpha Ltd', city: 'Bristol' },
       })
     );
+    let unreadable = true;
     fake.hmget = async (_key: string, ...fields: string[]) =>
       fields.map(field => {
         if (field === 'aa') return hashAlpha;
-        if (field === 'ac') return 'not valid gzip';
+        if (field === 'ac') return unreadable ? 'not valid gzip' : hashAlpha;
         return null;
       });
     const ai = await import('./aiService.js');
+    // An unreadable bucket is an error, never an empty history.
+    await expect(ai.readAllHistoryEntriesWithPrefix()).rejects.toThrow();
+    unreadable = false;
     const entries = await ai.readAllHistoryEntriesWithPrefix();
     expect(entries.some(entry => entry.record.data.company === 'Hash Alpha Ltd')).toBe(true);
     expect(entries.some(entry => entry.record.data.company === 'Old Alpha Ltd')).toBe(false);
