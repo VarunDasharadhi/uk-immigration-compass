@@ -1,4 +1,4 @@
-import { canonicalName } from './canonicalName.js';
+import { canonicalName, primeCanonicalName } from './canonicalName.js';
 
 describe('canonicalName', () => {
   it('lines up the same company across legal-suffix and punctuation variants', () => {
@@ -23,5 +23,10 @@ describe('canonicalName', () => {
 
   it('returns different canonical forms for genuinely different names', () => {
     expect(canonicalName('Capgemini UK PLC')).not.toBe(canonicalName('Deloitte LLP'));
+  });
+
+  it('primeCanonicalName seeds the memo for later lookups', () => {
+    primeCanonicalName('Seeded Prime Company Ltd', 'seeded prime canonical');
+    expect(canonicalName('Seeded Prime Company Ltd')).toBe('seeded prime canonical');
   });
 });

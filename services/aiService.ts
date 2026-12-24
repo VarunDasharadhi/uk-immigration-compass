@@ -428,14 +428,16 @@ function collectCandidatesFromPool(qNorm: string, pool: RegisterEntry[], limit: 
   // unrelated short company name ("Atesco Consultancy Ltd"). Without this
   // ordering, collectFuzzyMatches finds *something* first and the better
   // word-level match never gets a look-in.
+  // Each tier runs only when the ones before it left room: a full list never
+  // looks at later tiers, so the answer is the same and most searches are faster.
   const tiers = [
-    collectSubstringMatches(qNorm, pool),
-    collectWordOverlapMatches(qNorm, pool),
-    collectFuzzyWordMatches(qNorm, pool),
-    collectFuzzyMatches(qNorm, pool),
+    collectSubstringMatches,
+    collectWordOverlapMatches,
+    collectFuzzyWordMatches,
+    collectFuzzyMatches,
   ];
-  for (const list of tiers) {
-    for (const e of list) {
+  for (const collect of tiers) {
+    for (const e of collect(qNorm, pool)) {
       const key = e.name.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1039,6 +1041,18 @@ async function readOldHistoryText(prefix: string): Promise<string | null> {
   return typeof cached === 'string' ? cached : null;
 }
 
+const HISTORY_OLD_READ_GROUP_SIZE = 50;
+
+async function readOldHistoryTexts(prefixes: string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (let i = 0; i < prefixes.length; i += HISTORY_OLD_READ_GROUP_SIZE) {
+    const chunk = prefixes.slice(i, i + HISTORY_OLD_READ_GROUP_SIZE);
+    const texts = await Promise.all(chunk.map(prefix => readOldHistoryText(prefix)));
+    chunk.forEach((prefix, index) => out.set(prefix, texts[index]));
+  }
+  return out;
+}
+
 // Search-time read: cache only, never a live fetch. Reads the compressed hash
 // with HMGET in batches of 100 and falls back to the old per-bucket key when
 // the hash has no field for a prefix.
@@ -1063,6 +1077,7 @@ async function fetchHistoryBuckets(prefixes: string[]): Promise<Map<string, Exte
     }
   }
 
+  const needsOld: string[] = [];
   if (hashValues) {
     for (const prefix of missing) {
       const field = hashValues.get(prefix);
@@ -1075,7 +1090,22 @@ async function fetchHistoryBuckets(prefixes: string[]): Promise<Map<string, Exte
           text = null;
         }
       }
-      if (text === null) text = await readOldHistoryText(prefix);
+      if (text === null) {
+        needsOld.push(prefix);
+      } else {
+        const records = parseHistoryText(text);
+        historyBucketCache.set(prefix, records);
+        result.set(prefix, records);
+      }
+    }
+  } else {
+    needsOld.push(...missing);
+  }
+
+  if (needsOld.length > 0) {
+    const oldTexts = await readOldHistoryTexts(needsOld);
+    for (const prefix of needsOld) {
+      const text = oldTexts.get(prefix) ?? null;
       if (text !== null) {
         const records = parseHistoryText(text);
         historyBucketCache.set(prefix, records);
@@ -1084,21 +1114,6 @@ async function fetchHistoryBuckets(prefixes: string[]): Promise<Map<string, Exte
         result.set(prefix, []);
       }
     }
-    return result;
-  }
-
-  for (let i = 0; i < missing.length; i += HISTORY_READ_BATCH_SIZE) {
-    const chunk = missing.slice(i, i + HISTORY_READ_BATCH_SIZE);
-    const lists = await Promise.all(
-      chunk.map(async prefix => {
-        const text = await readOldHistoryText(prefix);
-        if (text === null) return { prefix, records: null as ExternalHistoryRecord[] | null };
-        const records = parseHistoryText(text);
-        historyBucketCache.set(prefix, records);
-        return { prefix, records };
-      })
-    );
-    for (const item of lists) result.set(item.prefix, item.records ?? []);
   }
   return result;
 }
@@ -1136,7 +1151,15 @@ async function fetchAndCacheHistoryBucket(
     historyBucketCache.set(prefix, parseHistoryText(text));
 
     if (ctx.mode.kind === 'hash') {
-      const previous = ctx.existingHash?.get(prefix) ?? null;
+      const rawPrevious = ctx.existingHash?.get(prefix) ?? null;
+      let previous: string | null = null;
+      if (typeof rawPrevious === 'string') {
+        try {
+          previous = gunzipBase64ToText(rawPrevious);
+        } catch {
+          previous = null;
+        }
+      }
       if (previous === text) {
         ctx.stats.unchanged++;
       } else {

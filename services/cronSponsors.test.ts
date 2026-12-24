@@ -151,4 +151,19 @@ describe('cron sponsor store publishing', () => {
     const written = s.cacheSets.map(call => call[1]);
     expect(written.some(w => w && w.publishSponsorStore)).toBe(true);
   });
+
+  it('12 the main path keeps failed order petitions, register, history, publish', async () => {
+    const petitions = jest.fn().mockRejectedValue(new Error('petitions down'));
+    const register = jest.fn().mockRejectedValue(new Error('register down'));
+    const history = jest.fn().mockRejectedValue(new Error('history down'));
+    const s = await setup({ petitions, register, history });
+    const res = mockRes();
+    await s.handler({ headers: { authorization: 'Bearer test-secret' }, query: {} } as any, res as any);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({
+      ok: false,
+      failed: ['refreshPetitions', 'refreshSponsorRegister', 'refreshAllHistoryBuckets', 'publishSponsorStore'],
+    });
+    expect(s.warmSite).toHaveBeenCalledTimes(1);
+  });
 });

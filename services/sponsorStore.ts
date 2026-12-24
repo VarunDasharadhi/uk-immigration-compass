@@ -8,7 +8,7 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import * as cache from './cache.js';
 import { legalName } from '../utils/legalName.js';
-import { canonicalName } from '../utils/canonicalName.js';
+import { canonicalName, primeCanonicalName } from '../utils/canonicalName.js';
 import type { SponsorDirectoryResponse, SponsorMovements } from '../types.js';
 import type { DirectoryRow } from './sponsorDirectory.js';
 
@@ -17,6 +17,8 @@ export const SHARD_COUNT = 2048;
 export const NAMES_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 export const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 const DIRECTORY_ROW_PART_CHARS = 1024 * 1024;
+const DIRECTORY_PART_GROUP_SIZE = 4;
+const SHARD_CACHE_LIMIT = 300;
 const POINTER_TTL_MS = 60 * 1000;
 const NEW_KEY_TTL_S = 24 * 60 * 60;
 const OLD_KEY_TTL_S = 60 * 60;
@@ -483,6 +485,128 @@ function addNameEntries(
   });
 }
 
+interface EncodedNamesList {
+  i: number[];
+  n: string | string[];
+  c: string | string[];
+  t: number[];
+  r: number[];
+}
+
+interface EncodedNamesField {
+  td: string[];
+  rd: string[];
+  a: EncodedNamesList;
+  r: EncodedNamesList;
+}
+
+function packNameColumn(values: string[]): string | string[] {
+  if (values.some(value => value.includes('\n') || value === '')) return values;
+  return values.join('\n');
+}
+
+function unpackNameColumn(value: string | string[] | undefined): string[] {
+  if (Array.isArray(value)) return value.map(item => String(item));
+  if (typeof value !== 'string' || value === '') return [];
+  return value.split('\n');
+}
+
+function encodeNamesList(
+  entries: readonly StoreNameEntry[],
+  townIndex: Map<string, number>,
+  townDict: string[],
+  routeIndex: Map<string, number>,
+  routeDict: string[]
+): EncodedNamesList {
+  const indexDeltas: number[] = [];
+  const names: string[] = [];
+  const canonicals: string[] = [];
+  const towns: number[] = [];
+  const routes: number[] = [];
+  let previousIndex = 0;
+  for (const entry of entries) {
+    indexDeltas.push(entry.index - previousIndex);
+    previousIndex = entry.index;
+    names.push(entry.name);
+    canonicals.push(canonicalName(entry.name));
+    let town = townIndex.get(entry.town);
+    if (town === undefined) {
+      town = townDict.length;
+      townDict.push(entry.town);
+      townIndex.set(entry.town, town);
+    }
+    towns.push(town);
+    let route = routeIndex.get(entry.route);
+    if (route === undefined) {
+      route = routeDict.length;
+      routeDict.push(entry.route);
+      routeIndex.set(entry.route, route);
+    }
+    routes.push(route);
+  }
+  return {
+    i: indexDeltas,
+    n: packNameColumn(names),
+    c: packNameColumn(canonicals),
+    t: towns,
+    r: routes,
+  };
+}
+
+function encodeNamesField(
+  active: readonly StoreNameEntry[],
+  removed: readonly StoreNameEntry[]
+): EncodedNamesField {
+  const townDict: string[] = [];
+  const routeDict: string[] = [];
+  const townIndex = new Map<string, number>();
+  const routeIndex = new Map<string, number>();
+  return {
+    td: townDict,
+    rd: routeDict,
+    a: encodeNamesList(active, townIndex, townDict, routeIndex, routeDict),
+    r: encodeNamesList(removed, townIndex, townDict, routeIndex, routeDict),
+  };
+}
+
+function decodeNamesList(
+  encoded: EncodedNamesList | undefined,
+  townDict: string[],
+  routeDict: string[]
+): StoreNameEntry[] {
+  if (!encoded) return [];
+  const deltas = encoded.i || [];
+  const names = unpackNameColumn(encoded.n);
+  const canonicals = unpackNameColumn(encoded.c);
+  const towns = encoded.t || [];
+  const routes = encoded.r || [];
+  const entries: StoreNameEntry[] = [];
+  let index = 0;
+  for (let i = 0; i < names.length; i++) {
+    index += Number(deltas[i] ?? 0);
+    const name = names[i] ?? '';
+    const canonical = canonicals[i] ?? '';
+    primeCanonicalName(name, canonical);
+    entries.push({
+      index,
+      name,
+      town: townDict[Number(towns[i])] ?? '',
+      route: routeDict[Number(routes[i])] ?? '',
+    });
+  }
+  return entries;
+}
+
+function decodeNamesField(encoded: EncodedNamesField): StoreNamesField {
+  if (!encoded) return { active: [], removed: [] };
+  const townDict = Array.isArray(encoded.td) ? encoded.td.map(String) : [];
+  const routeDict = Array.isArray(encoded.rd) ? encoded.rd.map(String) : [];
+  return {
+    active: decodeNamesList(encoded.a, townDict, routeDict),
+    removed: decodeNamesList(encoded.r, townDict, routeDict),
+  };
+}
+
 function buildNamesFields(pieces: SponsorStorePieces): Record<string, string> {
   const byChar = new Map<string, { active: StoreNameEntry[]; removed: StoreNameEntry[] }>();
   addNameEntries(byChar, pieces.register, 'active');
@@ -490,7 +614,7 @@ function buildNamesFields(pieces: SponsorStorePieces): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const ch of NAMES_CHARS) {
     const field = byChar.get(ch) || { active: [], removed: [] };
-    fields[ch] = encodeValue({ a: field.active, r: field.removed });
+    fields[ch] = encodeValue(encodeNamesField(field.active, field.removed));
   }
   return fields;
 }
@@ -550,16 +674,22 @@ async function redisRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function normalizeHash(raw: unknown): Record<string, unknown> | null {
-  if (!raw || typeof raw !== 'object') return null;
+function hashValuesFromResponse(raw: unknown, fields: string[]): (string | null)[] {
   if (Array.isArray(raw)) {
-    const obj: Record<string, unknown> = {};
-    for (let i = 0; i + 1 < raw.length; i += 2) {
-      obj[String(raw[i])] = raw[i + 1];
-    }
-    return obj;
+    return fields.map((_, index) => {
+      const value = raw[index];
+      if (value === null || value === undefined) return null;
+      return typeof value === 'string' ? value : String(value);
+    });
   }
-  return raw as Record<string, unknown>;
+  if (raw && typeof raw === 'object') {
+    return fields.map(field => {
+      const value = (raw as Record<string, unknown>)[field];
+      if (value === null || value === undefined) return null;
+      return typeof value === 'string' ? value : String(value);
+    });
+  }
+  return fields.map(() => null);
 }
 
 export async function publishStore(
@@ -574,10 +704,16 @@ export async function publishStore(
   const newKeys = [keys.shards, keys.names, keys.directory, keys.movements];
   const minRows = options.minRegisterRows ?? DEFAULT_MIN_REGISTER_ROWS;
   let previous: SponsorStorePointer | null = null;
+  let pointer: SponsorStorePointer | null = null;
+  let totalBytes = 0;
 
   try {
     const rawPrevious = await redisRetry(() => client.get(currentPointerKey(prefix)));
-    previous = parsePointer(rawPrevious);
+    try {
+      previous = parsePointer(rawPrevious);
+    } catch {
+      previous = null;
+    }
 
     if (pieces.register.length < minRows) {
       throw new Error(`Sponsor register has ${pieces.register.length} rows, below the minimum ${minRows}`);
@@ -594,7 +730,6 @@ export async function publishStore(
       [keys.names]: namesFields,
       [keys.directory]: directory.fields,
     };
-    let totalBytes = 0;
 
     for (const [key, fields] of Object.entries(intended)) {
       await hsetBatched(client, key, fields);
@@ -605,21 +740,24 @@ export async function publishStore(
     await redisRetry(() => client.expire(keys.movements, NEW_KEY_TTL_S));
     totalBytes += Buffer.byteLength(movementsValue, 'utf8');
 
-    // Read everything back and compare a sha256 per field.
+    // Read everything back with HLEN plus HMGET batches of at most 4 MB of
+    // expected values, then compare a sha256 per field.
     for (const [key, fields] of Object.entries(intended)) {
-      const raw = await redisRetry(() => client.hgetall(key));
-      const actual = normalizeHash(raw);
-      if (!actual) throw new Error(`Read-back failed for ${key}`);
-      const expectedFields = Object.keys(fields);
-      if (Object.keys(actual).length !== expectedFields.length) {
+      const storedCount = await redisRetry(() => client.hlen(key));
+      if (Number(storedCount) !== Object.keys(fields).length) {
         throw new Error(`Read-back field count differs for ${key}`);
       }
-      for (const field of expectedFields) {
-        if (!(field in actual)) throw new Error(`Read-back missing ${field} for ${key}`);
-        const stored = actual[field];
-        const storedText = typeof stored === 'string' ? stored : String(stored);
-        if (sha256(fields[field]) !== sha256(storedText)) {
-          throw new Error(`Read-back sha256 differs for ${field} in ${key}`);
+      for (const batch of splitFieldsBySize(fields, MAX_REQUEST_BYTES)) {
+        const batchFields = Object.keys(batch);
+        const raw = await redisRetry(() => client.hmget(key, ...batchFields));
+        const values = hashValuesFromResponse(raw, batchFields);
+        for (let i = 0; i < batchFields.length; i++) {
+          const field = batchFields[i];
+          const stored = values[i];
+          if (stored === null) throw new Error(`Read-back missing ${field} for ${key}`);
+          if (sha256(batch[field]) !== sha256(stored)) {
+            throw new Error(`Read-back sha256 differs for ${field} in ${key}`);
+          }
         }
       }
     }
@@ -629,7 +767,7 @@ export async function publishStore(
       throw new Error('Read-back sha256 differs for movements');
     }
 
-    const pointer: SponsorStorePointer = {
+    pointer = {
       version,
       builtAt: new Date().toISOString(),
       registerRows: pieces.register.length,
@@ -654,11 +792,41 @@ export async function publishStore(
 
     return { ...pointer, bytes: totalBytes };
   } catch (err) {
+    let currentVersion: string | null = null;
+    let pointerReadFailed = false;
+    try {
+      const rawCurrent = await redisRetry(() => client.get(currentPointerKey(prefix)));
+      if (rawCurrent !== null && rawCurrent !== undefined) {
+        try {
+          currentVersion = parsePointer(rawCurrent)?.version ?? null;
+        } catch {
+          pointerReadFailed = true;
+        }
+      }
+    } catch {
+      pointerReadFailed = true;
+    }
+
+    if (!pointerReadFailed && currentVersion === version) {
+      const published: SponsorStorePointer = pointer ?? {
+        version,
+        builtAt: new Date().toISOString(),
+        registerRows: pieces.register.length,
+        revokedCount: pieces.revoked.length,
+        shardCount: SHARD_COUNT,
+      };
+      return { ...published, bytes: totalBytes };
+    }
+
+    if (pointerReadFailed) {
+      throw err;
+    }
+
     for (const key of newKeys) {
       try {
         await client.del(key);
       } catch {
-        // Best effort cleanup only; the pointer was never changed.
+        // Best effort cleanup only; the pointer names no new version.
       }
     }
     throw err;
@@ -711,6 +879,10 @@ function ensureDecodedVersion(prefix: string, version: string): void {
     directoryRowsCache = null;
     movementsCache = null;
   }
+}
+
+function isDecodedVersion(prefix: string, version: string): boolean {
+  return decodedVersionKey === `${prefix}\u0000${version}`;
 }
 
 async function fetchPointer(
@@ -780,6 +952,18 @@ async function readHashField(
   return typeof raw === 'string' ? raw : String(raw);
 }
 
+async function readHashFields(
+  client: any,
+  prefix: string,
+  version: string,
+  hash: 'shards' | 'names' | 'directory',
+  fields: string[]
+): Promise<(string | null)[]> {
+  const keys = versionKeys(prefix, version);
+  const raw = await redisRetry(() => client.hmget(keys[hash], ...fields));
+  return hashValuesFromResponse(raw, fields);
+}
+
 async function readStringKey(
   client: any,
   prefix: string,
@@ -819,7 +1003,10 @@ export async function readShardForBase(base: string): Promise<StoreShard> {
     const raw = await readHashField(client, res.prefix, res.pointer.version, 'shards', field);
     if (raw === null) return null;
     const decoded = decodeShard(decodeValue<EncodedShard>(raw));
-    shardCache.set(field, decoded);
+    if (isDecodedVersion(res.prefix, res.pointer.version)) {
+      if (shardCache.size >= SHARD_CACHE_LIMIT) shardCache.clear();
+      shardCache.set(field, decoded);
+    }
     return decoded;
   }, true);
   return value as StoreShard;
@@ -832,23 +1019,28 @@ export async function readNamesForChars(chars: string[]): Promise<{
   const unique = [...new Set(chars)].filter(ch => ch.length === 1 && NAMES_CHARS.includes(ch));
   if (unique.length === 0) return { active: [], removed: [] };
   const fields = await readWithPointerRetry(async res => {
-    const client = getReadTarget()?.client;
-    if (!client) throw new SponsorStoreRedisError();
-    const decoded: StoreNamesField[] = [];
+    const cachedFields = new Map<string, StoreNamesField>();
+    const missing: string[] = [];
     for (const ch of unique) {
       const cached = namesCache.get(ch);
-      if (cached) {
-        decoded.push(cached);
-        continue;
-      }
-      const raw = await readHashField(client, res.prefix, res.pointer.version, 'names', ch);
-      if (raw === null) return null;
-      const encoded = decodeValue<{ a: StoreNameEntry[]; r: StoreNameEntry[] }>(raw);
-      const value: StoreNamesField = { active: encoded.a || [], removed: encoded.r || [] };
-      namesCache.set(ch, value);
-      decoded.push(value);
+      if (cached) cachedFields.set(ch, cached);
+      else missing.push(ch);
     }
-    return decoded;
+    const fetched = new Map<string, StoreNamesField>();
+    if (missing.length > 0) {
+      const client = getReadTarget()?.client;
+      if (!client) throw new SponsorStoreRedisError();
+      const raws = await readHashFields(client, res.prefix, res.pointer.version, 'names', missing);
+      for (let i = 0; i < missing.length; i++) {
+        const raw = raws[i];
+        if (raw === null) return null;
+        fetched.set(missing[i], decodeNamesField(decodeValue<EncodedNamesField>(raw)));
+      }
+      if (isDecodedVersion(res.prefix, res.pointer.version)) {
+        for (const [ch, value] of fetched) namesCache.set(ch, value);
+      }
+    }
+    return unique.map(ch => cachedFields.get(ch) ?? fetched.get(ch)!);
   }, true);
 
   const activeByIndex = new Map<number, StoreNameEntry>();
@@ -880,15 +1072,39 @@ export async function readDirectoryRows(): Promise<{
     if (!meta || typeof meta.parts !== 'number' || meta.parts < 1) {
       throw new SponsorStoreError('directory meta is invalid');
     }
-    const chunks: string[] = [];
-    for (let i = 0; i < meta.parts; i++) {
-      const part = await readHashField(client, res.prefix, res.pointer.version, 'directory', `rows:${i}`);
-      if (part === null) return null;
-      chunks.push(part);
+    const partFields = Array.from({ length: meta.parts }, (_, i) => `rows:${i}`);
+    const chunks: string[] = new Array(meta.parts);
+    const groups: { start: number; fields: string[] }[] = [];
+    for (let i = 0; i < partFields.length; i += DIRECTORY_PART_GROUP_SIZE) {
+      groups.push({
+        start: i,
+        fields: partFields.slice(i, i + DIRECTORY_PART_GROUP_SIZE),
+      });
+    }
+    const results = await Promise.all(
+      groups.map(async group => ({
+        group,
+        values: await readHashFields(
+          client,
+          res.prefix,
+          res.pointer.version,
+          'directory',
+          group.fields
+        ),
+      }))
+    );
+    for (const { group, values } of results) {
+      for (let i = 0; i < group.fields.length; i++) {
+        const part = values[i];
+        if (part === null) return null;
+        chunks[group.start + i] = part;
+      }
     }
     const encoded = decodeValue<EncodedDirectoryRows>(chunks.join(''));
     const result = { rows: decodeDirectoryRows(encoded), mapGeneratedAt: meta.mapGeneratedAt };
-    directoryRowsCache = result;
+    if (isDecodedVersion(res.prefix, res.pointer.version)) {
+      directoryRowsCache = result;
+    }
     return result;
   }, true);
   return value as { rows: DirectoryRow[]; mapGeneratedAt: string };
@@ -908,7 +1124,9 @@ export async function readDirectoryFirst(
       const raw = await readHashField(client, res.prefix, res.pointer.version, 'directory', name);
       if (raw === null) return null;
       const decoded = decodeValue<SponsorDirectoryResponse>(raw);
-      firstCache.set(name, decoded);
+      if (isDecodedVersion(res.prefix, res.pointer.version)) {
+        firstCache.set(name, decoded);
+      }
       return decoded;
     }, false);
   };
@@ -937,7 +1155,9 @@ export async function readMovements(): Promise<SponsorMovements> {
     const raw = await readStringKey(client, res.prefix, res.pointer.version, 'movements');
     if (raw === null) return null;
     const decoded = decodeValue<SponsorMovements>(raw);
-    movementsCache = decoded;
+    if (isDecodedVersion(res.prefix, res.pointer.version)) {
+      movementsCache = decoded;
+    }
     return decoded;
   }, true);
   return value as SponsorMovements;

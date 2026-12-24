@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+
 const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
 
@@ -14,7 +16,8 @@ class FakeRedis {
   hsetCount = 0;
   failHsetCallNumber = -1;
   failGet = false;
-  tamperHgetall: ((key: string, obj: Record<string, string>) => Record<string, string>) | null = null;
+  loseTransactionReply = false;
+  tamperHmget: ((key: string, fields: string[], values: (string | null)[]) => (string | null)[]) | null = null;
   calls: { method: string; args: any[] }[] = [];
   constructor(public options?: any) {}
 
@@ -80,18 +83,24 @@ class FakeRedis {
     this.record('hgetall', key);
     const hash = this.data.get(key);
     if (!hash || typeof hash !== 'object') return [];
-    let obj: Record<string, string> = { ...hash };
-    if (this.tamperHgetall) obj = this.tamperHgetall(key, obj);
+    const obj: Record<string, string> = { ...hash };
     return Object.entries(obj).flat();
+  }
+  async hlen(key: string) {
+    this.record('hlen', key);
+    const hash = this.data.get(key);
+    return hash && typeof hash === 'object' ? Object.keys(hash).length : 0;
   }
   async hmget(key: string, ...fields: string[]) {
     this.record('hmget', key, ...fields);
     const hash = this.data.get(key);
-    return fields.map(field =>
+    let values: (string | null)[] = fields.map(field =>
       hash && typeof hash === 'object' && Object.prototype.hasOwnProperty.call(hash, field)
         ? hash[field]
         : null
     );
+    if (this.tamperHmget) values = this.tamperHmget(key, fields, values);
+    return values;
   }
   multi() {
     const ops: (() => Promise<any>)[] = [];
@@ -102,6 +111,7 @@ class FakeRedis {
       exec: async () => {
         const results: any[] = [];
         for (const op of ops) results.push(await op());
+        if (this.loseTransactionReply) throw new Error('transaction reply lost');
         return results;
       },
     };
@@ -503,12 +513,12 @@ describe('sponsor store writer safety and encoding', () => {
     await store.publishStore(target, minimalPieces(2, '2026-12-22'), { minRegisterRows: 1 });
     const oldPointer = await store.getSponsorStorePointer({ fresh: true });
 
-    fake.tamperHgetall = (key, obj) => {
+    fake.tamperHmget = (key, _fields, values) => {
       if (key.includes(':shards')) {
-        const firstField = Object.keys(obj)[0];
-        return { ...obj, [firstField]: obj[firstField] + 'x' };
+        const first = values.findIndex(value => value !== null);
+        if (first >= 0) values[first] = `${values[first]}x`;
       }
-      return obj;
+      return values;
     };
     await expect(
       store.publishStore(target, minimalPieces(2, '2026-12-23'), { minRegisterRows: 1 })
@@ -516,6 +526,106 @@ describe('sponsor store writer safety and encoding', () => {
 
     const pointerAfter = await store.getSponsorStorePointer({ fresh: true });
     expect(pointerAfter?.version).toBe(oldPointer!.version);
+  });
+
+  it('2 a lost transaction reply whose pointer names the new version returns normally and keeps the new keys', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const first = await store.publishStore(target, minimalPieces(2, '2026-12-22'), { minRegisterRows: 1 });
+
+    fake.loseTransactionReply = true;
+    const result = await store.publishStore(target, minimalPieces(2, '2026-12-23'), { minRegisterRows: 1 });
+
+    expect(result.version).not.toBe(first.version);
+    const pointerAfter = await store.getSponsorStorePointer({ fresh: true });
+    expect(pointerAfter?.version).toBe(result.version);
+    const newKeys = [...fake.data.keys()].filter(key => key.includes(result.version));
+    expect(newKeys.length).toBe(4);
+  });
+
+  it('2 a lost transaction reply with an unreadable pointer deletes no new keys', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const originalGet = fake.get.bind(fake);
+    let pointerGets = 0;
+    fake.get = async (key: string) => {
+      if (key.endsWith(':current')) {
+        pointerGets++;
+        if (pointerGets > 1) throw new Error('redis get down');
+      }
+      return originalGet(key);
+    };
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+
+    fake.loseTransactionReply = true;
+    await expect(
+      store.publishStore(target, minimalPieces(2, '2026-12-23'), { minRegisterRows: 1 })
+    ).rejects.toThrow(/transaction reply lost/);
+
+    expect(fake.calls.filter(call => call.method === 'del')).toEqual([]);
+    const versionKeys = [...fake.data.keys()].filter(
+      key => key.startsWith('sponsor-store:v1:') && !key.endsWith(':current')
+    );
+    expect(versionKeys.length).toBe(4);
+  });
+
+  it('8 a malformed stored pointer is treated as no previous version by publish, while readers still fail', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const pointerKey = store.currentPointerKey('');
+    fake.data.set(pointerKey, '{not a pointer');
+
+    const result = await store.publishStore(target, minimalPieces(2, '2026-12-22'), { minRegisterRows: 1 });
+    expect((await store.getSponsorStorePointer({ fresh: true }))?.version).toBe(result.version);
+
+    fake.data.set(pointerKey, '{not a pointer');
+    await expect(store.getSponsorStorePointer({ fresh: true })).rejects.toThrow('Redis failed');
+  });
+
+  it('17 read-back uses HLEN and HMGET batches of at most 4 MB', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const pieces = minimalPieces(2);
+    const first: Record<string, any> = {};
+    for (let i = 0; i < 10; i++) {
+      first[`big|${i}`] = { items: [crypto.randomBytes(600_000).toString('base64')] } as any;
+    }
+    (pieces as any).directory.first = first;
+
+    const result = await store.publishStore(target, pieces, { minRegisterRows: 1 });
+    const directoryKey = [...fake.data.keys()].find(
+      key => key.includes(result.version) && key.endsWith(':directory')
+    )!;
+    const storedHash = fake.data.get(directoryKey);
+    const directoryHmgets = fake.calls.filter(
+      call => call.method === 'hmget' && call.args[0] === directoryKey
+    );
+    expect(directoryHmgets.length).toBeGreaterThan(1);
+    for (const call of directoryHmgets) {
+      const fields = call.args.slice(1) as string[];
+      const expectedBytes = fields.reduce(
+        (sum, field) => sum + Buffer.byteLength(String(storedHash[field]), 'utf8'),
+        0
+      );
+      expect(expectedBytes).toBeLessThanOrEqual(4 * 1024 * 1024);
+    }
+    expect(fake.calls.some(call => call.method === 'hlen' && call.args[0] === directoryKey)).toBe(true);
+    expect(fake.calls.some(call => call.method === 'hgetall')).toBe(false);
   });
 
   it('5 a register 20 percent smaller is refused and the old pointer stays', async () => {
@@ -615,6 +725,231 @@ describe('sponsor store writer safety and encoding', () => {
 });
 
 
+describe('sponsor store reader caching and batching', () => {
+  it('4 a delayed read from an older version never enters the new version cache', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const makePieces = (town: string) => ({
+      register: [{ name: 'Alpha One Ltd', town, typeRating: 'Worker (A rating)', route: 'Skilled Worker' }],
+      revoked: [],
+      ledger: [],
+      movements: minimalPieces(1).movements,
+      directory: { rows: [], first: {}, mapGeneratedAt: '2026-01-01T00:00:00.000Z' },
+    });
+    const first = await store.publishStore(target, makePieces('Leeds'), { minRegisterRows: 1 });
+    await store.getSponsorStorePointer({ fresh: true });
+    const base = 'alpha one';
+    const field = String(store.shardIndexForBase(base));
+    const shardKey = [...fake.data.keys()].find(
+      key => key.includes(first.version) && key.endsWith(':shards')
+    )!;
+    let releaseOld!: () => void;
+    const gate = new Promise<void>(resolve => { releaseOld = resolve; });
+    let delayed = false;
+    const originalHget = fake.hget.bind(fake);
+    fake.hget = async (key: string, name: string) => {
+      if (!delayed && key === shardKey && name === field) {
+        delayed = true;
+        const value = await originalHget(key, name);
+        await gate;
+        return value;
+      }
+      return originalHget(key, name);
+    };
+
+    const oldRead = store.readShardForBase(base);
+    for (let i = 0; i < 100 && !delayed; i++) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    expect(delayed).toBe(true);
+
+    await store.publishStore(target, makePieces('Bristol'), { minRegisterRows: 1 });
+    await store.getSponsorStorePointer({ fresh: true });
+    const currentRead = await store.readShardForBase(base);
+    expect(currentRead.rows[0].town).toBe('Bristol');
+
+    releaseOld();
+    const oldResult = await oldRead;
+    expect(oldResult.rows[0].town).toBe('Leeds');
+    const after = await store.readShardForBase(base);
+    expect(after.rows[0].town).toBe('Bristol');
+  });
+
+  it('6 readNamesForChars fetches all missing fields in one HMGET', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    await store.publishStore(target, minimalPieces(2), { minRegisterRows: 1 });
+    fake.resetCalls();
+
+    await store.readNamesForChars(['a', 'b', 'c']);
+
+    const namesHmgets = fake.calls.filter(
+      call => call.method === 'hmget' && String(call.args[0]).endsWith(':names')
+    );
+    expect(namesHmgets.length).toBe(1);
+    expect(namesHmgets[0].args.slice(1).sort()).toEqual(['a', 'b', 'c']);
+    const namesHgets = fake.calls.filter(
+      call => call.method === 'hget' && String(call.args[0]).endsWith(':names')
+    );
+    expect(namesHgets).toEqual([]);
+  });
+
+  it('6 readDirectoryRows fetches parts in parallel HMGETs of at most 4 and uses one for small rows', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const result = await store.publishStore(target, minimalPieces(1), { minRegisterRows: 1 });
+    const directoryKey = [...fake.data.keys()].find(
+      key => key.includes(result.version) && key.endsWith(':directory')
+    )!;
+
+    fake.resetCalls();
+    const onePart = await store.readDirectoryRows();
+    expect(onePart.rows).toEqual([]);
+    const smallHmgets = fake.calls.filter(
+      call => call.method === 'hmget' && call.args[0] === directoryKey
+    );
+    expect(smallHmgets.length).toBe(1);
+    expect(smallHmgets[0].args.slice(1)).toEqual(['rows:0']);
+
+    jest.resetModules();
+    const fake2 = new FakeRedis();
+    const target2 = { client: fake2, prefix: '' };
+    const cache2 = makeCacheDouble(new Map(), { targets: () => target2 });
+    jest.doMock('./cache.js', () => cache2);
+    const store2 = await import('./sponsorStore.js');
+    const published = await store2.publishStore(target2, minimalPieces(1), { minRegisterRows: 1 });
+    const directoryKey2 = [...fake2.data.keys()].find(
+      key => key.includes(published.version) && key.endsWith(':directory')
+    )!;
+    const hash = fake2.data.get(directoryKey2);
+    const encodedRows = store2.encodeValue({
+      rt: [],
+      gt: ['Grade A'],
+      it: ['J'],
+      lt: ['Public administration'],
+      n: ['A Ltd'],
+      t: ['Leeds'],
+      r: [[]],
+      g: [0],
+      i: [0],
+      l: [0],
+    });
+    const chunks: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const start = Math.floor((i * encodedRows.length) / 6);
+      const end = Math.floor(((i + 1) * encodedRows.length) / 6);
+      chunks.push(encodedRows.slice(start, end));
+    }
+    hash.meta = store2.encodeValue({ parts: 6, mapGeneratedAt: '2026-01-01T00:00:00.000Z' });
+    chunks.forEach((chunk, i) => { hash[`rows:${i}`] = chunk; });
+    fake2.resetCalls();
+
+    const fiveParts = await store2.readDirectoryRows();
+    expect(fiveParts.rows.map(row => row.name)).toEqual(['A Ltd']);
+    const partHmgets = fake2.calls.filter(
+      call => call.method === 'hmget' && call.args[0] === directoryKey2
+    );
+    expect(partHmgets.length).toBe(2);
+    expect(partHmgets[0].args.slice(1)).toEqual(['rows:0', 'rows:1', 'rows:2', 'rows:3']);
+    expect(partHmgets[1].args.slice(1)).toEqual(['rows:4', 'rows:5']);
+  });
+
+  it('7 names fields decode to the originals and prime canonicalName', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const { canonicalName } = await import('../utils/canonicalName.js');
+    const pieces = {
+      register: [
+        { name: 'Alpha Active Ltd', town: 'Leeds', typeRating: 'Worker (A rating)', route: 'Skilled Worker' },
+        { name: 'Beta Active Plc', town: 'Bristol', typeRating: 'Worker (A rating)', route: 'Student' },
+      ],
+      revoked: [
+        { name: 'Gamma Removed Ltd', town: 'Hull', typeRating: 'Worker (B rating)', route: 'Seasonal Worker' },
+      ],
+      ledger: [],
+      movements: minimalPieces(1).movements,
+      directory: { rows: [], first: {}, mapGeneratedAt: '2026-01-01T00:00:00.000Z' },
+    };
+    const published = await store.publishStore(target, pieces, { minRegisterRows: 1 });
+    const namesKey = [...fake.data.keys()].find(
+      key => key.includes(published.version) && key.endsWith(':names')
+    )!;
+    const namesHash = fake.data.get(namesKey);
+    const encoded = store.decodeValue<any>(namesHash.a);
+    expect(typeof encoded.a.c).toBe('string');
+    encoded.a.c = 'seeded alpha canonical';
+    namesHash.a = store.encodeValue(encoded);
+
+    const decoded = await store.readNamesForChars(['a', 'b', 'g']);
+    expect(decoded.active).toEqual([
+      { index: 0, name: 'Alpha Active Ltd', town: 'Leeds', route: 'Skilled Worker' },
+      { index: 1, name: 'Beta Active Plc', town: 'Bristol', route: 'Student' },
+    ]);
+    expect(decoded.removed).toEqual([
+      { index: 0, name: 'Gamma Removed Ltd', town: 'Hull', route: 'Seasonal Worker' },
+    ]);
+    expect(canonicalName('Alpha Active Ltd')).toBe('seeded alpha canonical');
+    expect(canonicalName('Beta Active Plc')).toBe('beta active');
+  });
+
+  it('10 shardCache is limited to 300 shards and clears when full', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    const store = await import('./sponsorStore.js');
+    const published = await store.publishStore(target, minimalPieces(1), { minRegisterRows: 1 });
+    await store.getSponsorStorePointer({ fresh: true });
+    const shardsKey = [...fake.data.keys()].find(
+      key => key.includes(published.version) && key.endsWith(':shards')
+    )!;
+    const hash = fake.data.get(shardsKey);
+    const bases: string[] = [];
+    const fields = new Set<number>();
+    for (let i = 0; fields.size < 301; i++) {
+      const base = `limit base ${i}`;
+      const field = store.shardIndexForBase(base);
+      if (fields.has(field)) continue;
+      fields.add(field);
+      bases.push(base);
+      hash[String(field)] = store.encodeValue({ r: [], a: [], t: [], g: [], l: [] });
+    }
+    const firstField = String(store.shardIndexForBase(bases[0]));
+    const readsOfFirst = () =>
+      fake.calls.filter(
+        call => call.method === 'hget' && call.args[0] === shardsKey && call.args[1] === firstField
+      ).length;
+    fake.resetCalls();
+
+    for (const base of bases.slice(0, 300)) await store.readShardForBase(base);
+    expect(readsOfFirst()).toBe(1);
+    await store.readShardForBase(bases[0]);
+    expect(readsOfFirst()).toBe(1);
+
+    await store.readShardForBase(bases[300]);
+    fake.resetCalls();
+    await store.readShardForBase(bases[0]);
+    expect(readsOfFirst()).toBe(1);
+  });
+});
+
 describe('history compressed hash', () => {
   it('13 writes all 1296 buckets compressed in HSET batches below 4 MB and writes the marker only after success', async () => {
     jest.resetModules();
@@ -655,6 +990,56 @@ describe('history compressed hash', () => {
     await expect(aiFail.refreshAllHistoryBuckets({ strict: true })).rejects.toThrow(/hset failed halfway/);
     expect(failCache.setStrict).not.toHaveBeenCalledWith('history-buckets-primed-at', expect.anything());
     consoleSpies2.forEach(spy => spy.mockRestore());
+  });
+
+  it('1 a second refresh with the same data writes no history field and an unreadable old value counts as changed', async () => {
+    jest.resetModules();
+    const consoleSpies = (['log', 'warn', 'error'] as const).map(m =>
+      jest.spyOn(console, m).mockImplementation(() => {})
+    );
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    jest.doMock('./cache.js', () => cache);
+    global.fetch = jest.fn(async () => ({ ok: false, status: 404, text: async () => '' })) as unknown as typeof fetch;
+    const ai = await import('./aiService.js');
+    await ai.refreshAllHistoryBuckets({ strict: true });
+    const hash = fake.data.get('history-gz:v1');
+    expect(Object.keys(hash).length).toBe(1296);
+
+    fake.resetCalls();
+    await ai.refreshAllHistoryBuckets({ strict: true });
+    expect(fake.hsetCalls.filter(call => call.key === 'history-gz:v1')).toEqual([]);
+
+    hash.aa = 'not valid gzip';
+    fake.resetCalls();
+    await ai.refreshAllHistoryBuckets({ strict: true });
+    const writes = fake.hsetCalls.filter(call => call.key === 'history-gz:v1');
+    expect(writes.length).toBe(1);
+    expect(Object.keys(writes[0].fields)).toEqual(['aa']);
+    consoleSpies.forEach(spy => spy.mockRestore());
+  });
+
+  it('5 old history-bucket fallback reads in parallel groups of 50 when the hash is empty', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: '' };
+    const cache = makeCacheDouble(new Map(), { targets: () => target });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    cache.get.mockImplementation(async (key: string) => {
+      if (String(key).startsWith('history-bucket:')) {
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise(resolve => setTimeout(resolve, 1));
+        inFlight--;
+      }
+      return undefined;
+    });
+    jest.doMock('./cache.js', () => cache);
+    const ai = await import('./aiService.js');
+    await ai.readAllHistoryEntriesWithPrefix();
+    expect(maxInFlight).toBe(50);
   });
 });
 

@@ -31,3 +31,7 @@ export function canonicalName(s: string): string {
   canonicalNameCache.set(s, result);
   return result;
 }
+
+export function primeCanonicalName(name: string, canonical: string): void {
+  canonicalNameCache.set(name, canonical);
+}

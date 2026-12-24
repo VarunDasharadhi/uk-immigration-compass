@@ -56,7 +56,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  async function runSponsorSteps(): Promise<void> {
+  async function runSponsorSteps(): Promise<{
+    failed: string[];
+    successes: Record<string, string>;
+  }> {
+    const stepFailed: string[] = [];
     const coreTasks: [string, () => Promise<unknown>][] = [
       ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
       ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
@@ -68,7 +72,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     coreResults.forEach((result, i) => {
       const name = coreTasks[i][0];
       if (result.status === 'rejected') {
-        failed.push(name);
+        stepFailed.push(name);
         console.error(`[Cron] ${name} failed:`, result.reason);
         return;
       }
@@ -82,15 +86,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await publishSponsorStore();
         coreSuccesses.publishSponsorStore = new Date().toISOString();
       } catch (err) {
-        failed.push('publishSponsorStore');
+        stepFailed.push('publishSponsorStore');
         console.error('[Cron] publishSponsorStore failed:', err);
       }
     } else {
-      failed.push('publishSponsorStore');
+      stepFailed.push('publishSponsorStore');
     }
 
-    await recordSuccesses(coreSuccesses);
     await warmSite();
+    return { failed: stepFailed, successes: coreSuccesses };
   }
 
   if (step === 'sponsors') {
@@ -104,7 +108,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (skip) {
       return res.json({ ok: true, skipped: 'already prepared today' });
     }
-    await runSponsorSteps();
+    const sponsorResult = await runSponsorSteps();
+    await recordSuccesses(sponsorResult.successes);
+    failed.push(...sponsorResult.failed);
     if (failed.length > 0) {
       return res.status(500).json({ ok: false, failed });
     }
@@ -114,41 +120,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const onlyNews = step === 'news';
 
   if (!onlyNews) {
-    const coreTasks: [string, () => Promise<unknown>][] = [
-      ['refreshPetitions', refreshPetitions],
-      ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
-      ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
-    ];
-    const coreResults = await Promise.allSettled(coreTasks.map(([, refresh]) => refresh()));
-    let registerOk = false;
-    let historyOk = false;
-    const coreSuccesses: Record<string, string> = {};
-    coreResults.forEach((result, i) => {
-      const name = coreTasks[i][0];
-      if (result.status === 'rejected') {
-        failed.push(name);
-        console.error(`[Cron] ${name} failed:`, result.reason);
-        return;
-      }
-      coreSuccesses[name] = new Date().toISOString();
-      if (name === 'refreshSponsorRegister') registerOk = true;
-      if (name === 'refreshAllHistoryBuckets') historyOk = true;
-    });
-
-    if (registerOk && historyOk) {
+    const petitionsTask = (async (): Promise<{ ok: boolean; error?: unknown }> => {
       try {
-        await publishSponsorStore();
-        coreSuccesses.publishSponsorStore = new Date().toISOString();
-      } catch (err) {
-        failed.push('publishSponsorStore');
-        console.error('[Cron] publishSponsorStore failed:', err);
+        await refreshPetitions();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error };
       }
+    })();
+    const sponsorTask = runSponsorSteps();
+    const [petitionResult, sponsorResult] = await Promise.all([petitionsTask, sponsorTask]);
+    const combinedSuccesses: Record<string, string> = { ...sponsorResult.successes };
+    if (petitionResult.ok) {
+      combinedSuccesses.refreshPetitions = new Date().toISOString();
     } else {
-      failed.push('publishSponsorStore');
+      failed.push('refreshPetitions');
+      console.error('[Cron] refreshPetitions failed:', petitionResult.error);
     }
-
-    await recordSuccesses(coreSuccesses);
-    await warmSite();
+    failed.push(...sponsorResult.failed);
+    await recordSuccesses(combinedSuccesses);
   }
 
   const newsSuccesses: Record<string, string> = {};
