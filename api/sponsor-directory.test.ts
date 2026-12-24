@@ -143,4 +143,23 @@ describe('/api/sponsor-directory', () => {
 
     expect(res.status).toHaveBeenCalledWith(500);
   });
+
+  it('reads the stamp before working out the directory answer', async () => {
+    const events: string[] = [];
+    mockGetSponsorDataStamp.mockImplementation(async () => {
+      events.push('stamp');
+      return null;
+    });
+    mockQueryDirectory.mockImplementation(async () => {
+      events.push('answer');
+      return SAMPLE_RESPONSE;
+    });
+    const { default: handler } = await import('./sponsor-directory.js');
+    const req: any = { query: {} };
+    const res = mockRes();
+
+    await handler(req, res);
+
+    expect(events).toEqual(['stamp', 'answer']);
+  });
 });

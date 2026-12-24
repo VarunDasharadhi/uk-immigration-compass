@@ -43,10 +43,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const data = await queryDirectoryFromStore({ industry, route, q, page, pageSize });
     const builtAt = typeof aiService.getSponsorDataStamp === 'function'
       ? await aiService.getSponsorDataStamp()
       : null;
+    const data = await queryDirectoryFromStore({ industry, route, q, page, pageSize });
     // The store is prepared nightly. Cache only to the next UTC midnight so a
     // fresh publish is picked up promptly; cached answers never outlive the day.
     res.setHeader('Cache-Control', sponsorCacheControl(builtAt));

@@ -83,8 +83,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (registerOk && historyOk) {
       try {
-        await publishSponsorStore();
-        coreSuccesses.publishSponsorStore = new Date().toISOString();
+        const published = await publishSponsorStore();
+        if (published !== null) {
+          coreSuccesses.publishSponsorStore = new Date().toISOString();
+        }
       } catch (err) {
         stepFailed.push('publishSponsorStore');
         console.error('[Cron] publishSponsorStore failed:', err);

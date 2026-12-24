@@ -22,6 +22,7 @@ const SHARD_CACHE_LIMIT = 300;
 const POINTER_TTL_MS = 60 * 1000;
 const NEW_KEY_TTL_S = 24 * 60 * 60;
 const OLD_KEY_TTL_S = 60 * 60;
+const LOCK_TTL_S = 10 * 60;
 const DEFAULT_MIN_REGISTER_ROWS = 50000;
 const DROP_LIMIT_PERCENT = 80;
 
@@ -692,6 +693,17 @@ function hashValuesFromResponse(raw: unknown, fields: string[]): (string | null)
   return fields.map(() => null);
 }
 
+async function releasePublishLock(client: any, key: string, value: string): Promise<void> {
+  try {
+    const current = await client.get(key);
+    if (current === value) {
+      await client.del(key);
+    }
+  } catch {
+    // A failed release is ignored; the lock expires by itself.
+  }
+}
+
 export async function publishStore(
   target: SponsorStoreTarget,
   pieces: SponsorStorePieces,
@@ -707,129 +719,153 @@ export async function publishStore(
   let pointer: SponsorStorePointer | null = null;
   let totalBytes = 0;
 
+  const lockKey = `${storeBase(prefix)}lock`;
+  const lockValue = version;
+  let locked = false;
+
   try {
-    const rawPrevious = await redisRetry(() => client.get(currentPointerKey(prefix)));
+    const lock = await redisRetry(() =>
+      client.set(lockKey, lockValue, { nx: true, ex: LOCK_TTL_S })
+    );
+    if (!lock) {
+      throw new Error('Another sponsor publish is running');
+    }
+    locked = true;
+
     try {
-      previous = parsePointer(rawPrevious);
-    } catch {
-      previous = null;
-    }
-
-    if (pieces.register.length < minRows) {
-      throw new Error(`Sponsor register has ${pieces.register.length} rows, below the minimum ${minRows}`);
-    }
-    validateDrop(previous, pieces);
-
-    const shardFields = buildShardFields(pieces);
-    const namesFields = buildNamesFields(pieces);
-    const directory = buildDirectoryFields(pieces);
-    const movementsValue = encodeValue(pieces.movements);
-
-    const intended: Record<string, Record<string, string>> = {
-      [keys.shards]: shardFields,
-      [keys.names]: namesFields,
-      [keys.directory]: directory.fields,
-    };
-
-    for (const [key, fields] of Object.entries(intended)) {
-      await hsetBatched(client, key, fields);
-      await redisRetry(() => client.expire(key, NEW_KEY_TTL_S));
-      for (const value of Object.values(fields)) totalBytes += Buffer.byteLength(value, 'utf8');
-    }
-    await redisRetry(() => client.set(keys.movements, movementsValue));
-    await redisRetry(() => client.expire(keys.movements, NEW_KEY_TTL_S));
-    totalBytes += Buffer.byteLength(movementsValue, 'utf8');
-
-    // Read everything back with HLEN plus HMGET batches of at most 4 MB of
-    // expected values, then compare a sha256 per field.
-    for (const [key, fields] of Object.entries(intended)) {
-      const storedCount = await redisRetry(() => client.hlen(key));
-      if (Number(storedCount) !== Object.keys(fields).length) {
-        throw new Error(`Read-back field count differs for ${key}`);
+      const rawPrevious = await redisRetry(() => client.get(currentPointerKey(prefix)));
+      try {
+        previous = parsePointer(rawPrevious);
+      } catch {
+        previous = null;
       }
-      for (const batch of splitFieldsBySize(fields, MAX_REQUEST_BYTES)) {
-        const batchFields = Object.keys(batch);
-        const raw = await redisRetry(() => client.hmget(key, ...batchFields));
-        const values = hashValuesFromResponse(raw, batchFields);
-        for (let i = 0; i < batchFields.length; i++) {
-          const field = batchFields[i];
-          const stored = values[i];
-          if (stored === null) throw new Error(`Read-back missing ${field} for ${key}`);
-          if (sha256(batch[field]) !== sha256(stored)) {
-            throw new Error(`Read-back sha256 differs for ${field} in ${key}`);
+
+      if (pieces.register.length < minRows) {
+        throw new Error(`Sponsor register has ${pieces.register.length} rows, below the minimum ${minRows}`);
+      }
+      validateDrop(previous, pieces);
+
+      const shardFields = buildShardFields(pieces);
+      const namesFields = buildNamesFields(pieces);
+      const directory = buildDirectoryFields(pieces);
+      const movementsValue = encodeValue(pieces.movements);
+
+      const intended: Record<string, Record<string, string>> = {
+        [keys.shards]: shardFields,
+        [keys.names]: namesFields,
+        [keys.directory]: directory.fields,
+      };
+
+      for (const [key, fields] of Object.entries(intended)) {
+        const batches = splitFieldsBySize(fields, MAX_REQUEST_BYTES);
+        for (let i = 0; i < batches.length; i++) {
+          const batch = batches[i];
+          await client.hset(key, batch);
+          if (i === 0) {
+            await redisRetry(() => client.expire(key, NEW_KEY_TTL_S));
+          }
+        }
+        for (const value of Object.values(fields)) totalBytes += Buffer.byteLength(value, 'utf8');
+      }
+      await redisRetry(() => client.set(keys.movements, movementsValue));
+      await redisRetry(() => client.expire(keys.movements, NEW_KEY_TTL_S));
+      totalBytes += Buffer.byteLength(movementsValue, 'utf8');
+
+      // Read everything back with HLEN plus HMGET batches of at most 4 MB of
+      // expected values, then compare a sha256 per field.
+      for (const [key, fields] of Object.entries(intended)) {
+        const storedCount = await redisRetry(() => client.hlen(key));
+        if (Number(storedCount) !== Object.keys(fields).length) {
+          throw new Error(`Read-back field count differs for ${key}`);
+        }
+        for (const batch of splitFieldsBySize(fields, MAX_REQUEST_BYTES)) {
+          const batchFields = Object.keys(batch);
+          const raw = await redisRetry(() => client.hmget(key, ...batchFields));
+          const values = hashValuesFromResponse(raw, batchFields);
+          for (let i = 0; i < batchFields.length; i++) {
+            const field = batchFields[i];
+            const stored = values[i];
+            if (stored === null) throw new Error(`Read-back missing ${field} for ${key}`);
+            if (sha256(batch[field]) !== sha256(stored)) {
+              throw new Error(`Read-back sha256 differs for ${field} in ${key}`);
+            }
           }
         }
       }
-    }
-    const movementRaw = await redisRetry(() => client.get(keys.movements));
-    const movementText = typeof movementRaw === 'string' ? movementRaw : String(movementRaw ?? '');
-    if (movementRaw === null || movementRaw === undefined || sha256(movementsValue) !== sha256(movementText)) {
-      throw new Error('Read-back sha256 differs for movements');
-    }
-
-    pointer = {
-      version,
-      builtAt: new Date().toISOString(),
-      registerRows: pieces.register.length,
-      revokedCount: pieces.revoked.length,
-      shardCount: SHARD_COUNT,
-    };
-    const pointerValue = encodeValue(pointer);
-    const oldKeys = previous ? Object.values(versionKeys(prefix, previous.version)) : [];
-
-    const tx = client.multi();
-    for (const key of newKeys) tx.persist(key);
-    tx.set(currentPointerKey(prefix), pointerValue);
-    for (const key of oldKeys) tx.expire(key, OLD_KEY_TTL_S);
-    const result = await tx.exec();
-    if (Array.isArray(result)) {
-      for (const entry of result) {
-        if (entry && typeof entry === 'object' && 'error' in entry && (entry as any).error) {
-          throw new Error(`Transaction failed: ${(entry as any).error}`);
-        }
+      const movementRaw = await redisRetry(() => client.get(keys.movements));
+      const movementText = typeof movementRaw === 'string' ? movementRaw : String(movementRaw ?? '');
+      if (movementRaw === null || movementRaw === undefined || sha256(movementsValue) !== sha256(movementText)) {
+        throw new Error('Read-back sha256 differs for movements');
       }
-    }
 
-    return { ...pointer, bytes: totalBytes };
-  } catch (err) {
-    let currentVersion: string | null = null;
-    let pointerReadFailed = false;
-    try {
-      const rawCurrent = await redisRetry(() => client.get(currentPointerKey(prefix)));
-      if (rawCurrent !== null && rawCurrent !== undefined) {
-        try {
-          currentVersion = parsePointer(rawCurrent)?.version ?? null;
-        } catch {
-          pointerReadFailed = true;
-        }
-      }
-    } catch {
-      pointerReadFailed = true;
-    }
-
-    if (!pointerReadFailed && currentVersion === version) {
-      const published: SponsorStorePointer = pointer ?? {
+      pointer = {
         version,
         builtAt: new Date().toISOString(),
         registerRows: pieces.register.length,
         revokedCount: pieces.revoked.length,
         shardCount: SHARD_COUNT,
       };
-      return { ...published, bytes: totalBytes };
-    }
+      const pointerValue = encodeValue(pointer);
 
-    if (pointerReadFailed) {
+      let latest: SponsorStorePointer | null = null;
+      const rawLatest = await redisRetry(() => client.get(currentPointerKey(prefix)));
+      try {
+        latest = parsePointer(rawLatest);
+      } catch {
+        latest = null;
+      }
+      const expireVersions = new Set<string>();
+      if (previous && previous.version !== version) expireVersions.add(previous.version);
+      if (latest && latest.version !== version) expireVersions.add(latest.version);
+      const oldKeys = [...expireVersions].flatMap(v => Object.values(versionKeys(prefix, v)));
+
+      const tx = client.multi();
+      for (const key of newKeys) tx.persist(key);
+      tx.set(currentPointerKey(prefix), pointerValue);
+      for (const key of oldKeys) tx.expire(key, OLD_KEY_TTL_S);
+      const result = await tx.exec();
+      if (Array.isArray(result)) {
+        for (const entry of result) {
+          if (entry && typeof entry === 'object' && 'error' in entry && (entry as any).error) {
+            throw new Error(`Transaction failed: ${(entry as any).error}`);
+          }
+        }
+      }
+
+      return { ...pointer, bytes: totalBytes };
+    } catch (err) {
+      let currentVersion: string | null = null;
+      let pointerReadFailed = false;
+      try {
+        const rawCurrent = await redisRetry(() => client.get(currentPointerKey(prefix)));
+        if (rawCurrent !== null && rawCurrent !== undefined) {
+          try {
+            currentVersion = parsePointer(rawCurrent)?.version ?? null;
+          } catch {
+            pointerReadFailed = true;
+          }
+        }
+      } catch {
+        pointerReadFailed = true;
+      }
+
+      if (!pointerReadFailed && currentVersion === version) {
+        const published: SponsorStorePointer = pointer ?? {
+          version,
+          builtAt: new Date().toISOString(),
+          registerRows: pieces.register.length,
+          revokedCount: pieces.revoked.length,
+          shardCount: SHARD_COUNT,
+        };
+        return { ...published, bytes: totalBytes };
+      }
+
       throw err;
     }
-
-    for (const key of newKeys) {
-      try {
-        await client.del(key);
-      } catch {
-        // Best effort cleanup only; the pointer names no new version.
-      }
+  } finally {
+    if (locked) {
+      await releasePublishLock(client, lockKey, lockValue);
     }
-    throw err;
   }
 }
 

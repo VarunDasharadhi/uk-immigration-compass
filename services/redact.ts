@@ -19,7 +19,7 @@ const NINO_RE =
   /\b[A-Z]{2}[ -]?\d{2}[ -]?\d{2}[ -]?\d{2}(?:[ -]?[A-D])?(?![A-Za-z0-9])/gi;
 const TRIBUNAL_RE = /\b[A-Z]{2}[\/-]\d{4,6}[\/-]\d{4,6}\b/gi;
 const SHARE_CODE_RE =
-  /(\bshare code\b\s*:?\s*)([A-Za-z0-9]{3}(?:[ -]?[A-Za-z0-9]{3}){2})\b/gi;
+  /(\bshare code\b\s*(?:(?:is\b|:|-)\s*)?\(?\s*)([A-Za-z0-9]{3}(?:[ -]?[A-Za-z0-9]{3}){2})\b/gi;
 const REFERENCE_LETTERS_RE = /\b[A-Za-z]{1,2}\d{6,9}(?:\/\d+)?\b/g;
 const KEYWORD_NUMBER_RE =
   /\b((?:ref(?:erence)?(?:\s*(?:no\.?|number))?|case\s*(?:id|number|no|ref)|UAN|passport(?:\s*(?:no\.?|number))?))(\s*[:#.]?\s*)(\d+(?:\s+\d+)*)/gi;

@@ -1073,7 +1073,7 @@ async function fetchHistoryBuckets(prefixes: string[]): Promise<Map<string, Exte
       hashValues = await readHistoryHashFields(client, missing);
     } catch (err) {
       console.error('[SponsorHistory] Compressed hash read failed:', err);
-      hashValues = null;
+      throw err;
     }
   }
 
@@ -1081,21 +1081,19 @@ async function fetchHistoryBuckets(prefixes: string[]): Promise<Map<string, Exte
   if (hashValues) {
     for (const prefix of missing) {
       const field = hashValues.get(prefix);
-      let text: string | null = null;
-      if (typeof field === 'string') {
-        try {
-          text = gunzipBase64ToText(field);
-        } catch (err) {
-          console.error(`[SponsorHistory] Could not decode bucket ${prefix}:`, err);
-          text = null;
-        }
-      }
-      if (text === null) {
+      if (field === null || field === undefined) {
         needsOld.push(prefix);
-      } else {
+        continue;
+      }
+      try {
+        const text = gunzipBase64ToText(field);
         const records = parseHistoryText(text);
         historyBucketCache.set(prefix, records);
         result.set(prefix, records);
+      } catch (err) {
+        // An empty list would read as "never removed", so an unreadable bucket is an error.
+        console.error(`[SponsorHistory] Could not decode bucket ${prefix}:`, err);
+        throw err;
       }
     }
   } else {

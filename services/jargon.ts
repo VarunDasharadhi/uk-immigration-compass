@@ -98,14 +98,7 @@ async function adjustCounter(client: any, key: string, delta: number): Promise<v
 }
 
 function removeLetterTags(text: string): string {
-  const tag = /<\s*\/?\s*letter\s*>/gi;
-  let out = text;
-  let previous = '';
-  while (previous !== out) {
-    previous = out;
-    out = out.replace(tag, '');
-  }
-  return out;
+  return text.replace(/[<>]/g, ' ');
 }
 
 function visitorIdFor(visitor: string, cronSecret: string, utcDate: string): string {
@@ -276,15 +269,8 @@ export async function explainLetter({
       ? PREVIEW_SPEND_STOP
       : SPEND_STOP;
 
-  const redacted = removeLetterTags(redactPersonal(text));
-  const userMessage = `<letter>\n${redacted}\n</letter>`;
-  // A token is at least one byte, so bytes are a safe upper limit in any script.
-  const reserve = Math.ceil(
-    (Buffer.byteLength(JARGON_SYSTEM_PROMPT) + Buffer.byteLength(userMessage)) * 0.1 + MAX_TOKENS * 0.5
-  );
-
   const client: any = counter.client;
-  let counts: number[] | null;
+  let baseCounts: number[] | null;
   try {
     const tx = client.multi();
     tx.incr(visitorMinuteKey);
@@ -293,39 +279,59 @@ export async function explainLetter({
     tx.expire(visitorDayKey, VISITOR_DAY_TTL_SECONDS);
     tx.incr(siteKey);
     tx.expire(siteKey, SITE_DAY_TTL_SECONDS);
-    tx.incrby(spendKey, reserve);
-    tx.expire(spendKey, SPEND_TTL_SECONDS);
     const raw = await counterCall(() => Promise.resolve(tx.exec()));
-    counts = makeCounterValues(raw, 8);
+    baseCounts = makeCounterValues(raw, 6);
   } catch {
-    counts = null;
+    baseCounts = null;
   }
-  if (!counts) {
+  if (!baseCounts) {
     return fail(503, MESSAGES.unavailable, 'counter-error');
   }
 
-  const visitorMinuteCount = counts[0];
-  const visitorDayCount = counts[2];
-  const siteCount = counts[4];
-  const spendTotal = counts[6];
+  const visitorMinuteCount = baseCounts[0];
+  const visitorDayCount = baseCounts[2];
+  const siteCount = baseCounts[4];
 
-  const refundSiteAndSpend = async () => {
+  const refundSite = async () => {
+    await adjustCounter(client, siteKey, -1);
+  };
+
+  if (visitorMinuteCount > VISITOR_MINUTE_LIMIT || visitorDayCount > VISITOR_DAY_LIMIT) {
+    await refundSite();
+    return fail(429, MESSAGES.visitorLimit, 'visitor-limit');
+  }
+  if (siteCount > SITE_DAY_LIMIT) {
+    await refundSite();
+    return fail(429, MESSAGES.siteLimit, 'site-limit');
+  }
+
+  const redacted = removeLetterTags(redactPersonal(text));
+  const userMessage = `<letter>\n${redacted}\n</letter>`;
+  // A token is at least one byte, so bytes are a safe upper limit in any script.
+  const reserve = Math.ceil(
+    (Buffer.byteLength(JARGON_SYSTEM_PROMPT) + Buffer.byteLength(userMessage)) * 0.1 + MAX_TOKENS * 0.5
+  );
+
+  let spendCounts: number[] | null;
+  try {
+    const tx = client.multi();
+    tx.incrby(spendKey, reserve);
+    tx.expire(spendKey, SPEND_TTL_SECONDS);
+    const raw = await counterCall(() => Promise.resolve(tx.exec()));
+    spendCounts = makeCounterValues(raw, 2);
+  } catch {
+    spendCounts = null;
+  }
+  if (!spendCounts) {
+    return fail(503, MESSAGES.unavailable, 'counter-error');
+  }
+  const spendTotal = spendCounts[0];
+
+  if (spendTotal > spendStop) {
     await Promise.all([
       adjustCounter(client, siteKey, -1),
       adjustCounter(client, spendKey, -reserve),
     ]);
-  };
-
-  if (visitorMinuteCount > VISITOR_MINUTE_LIMIT || visitorDayCount > VISITOR_DAY_LIMIT) {
-    await refundSiteAndSpend();
-    return fail(429, MESSAGES.visitorLimit, 'visitor-limit');
-  }
-  if (siteCount > SITE_DAY_LIMIT) {
-    await refundSiteAndSpend();
-    return fail(429, MESSAGES.siteLimit, 'site-limit');
-  }
-  if (spendTotal > spendStop) {
-    await refundSiteAndSpend();
     return fail(429, MESSAGES.spendLimit, 'spend-limit');
   }
 

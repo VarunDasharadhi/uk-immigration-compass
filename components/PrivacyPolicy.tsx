@@ -72,7 +72,7 @@ export const PrivacyPolicy: React.FC = () => {
             <strong>IP address, to prevent abuse.</strong> When you use the sponsor checker or
             the sponsor directory, your IP address is kept in our database for a few minutes
             to limit how many requests one visitor can make. For the Jargon Buster we keep a
-            scrambled code made from your IP address for up to a day, to limit how much one
+            scrambled code made from your IP address for up to two days, to limit how much one
             visitor can use it. Our host, Vercel, also keeps standard server logs.
           </p>
           <p>

@@ -131,15 +131,18 @@ app.get('/api/sponsor-status', async (req, res) => {
   if (!companyName) {
     return res.status(400).json({ error: 'companyName query param is required' });
   }
+  if (companyName.length > 200) {
+    return res.status(400).json({ error: 'companyName query param must be 200 characters or fewer' });
+  }
   const town = String(req.query.town || '').trim();
   if (town.length > 100) {
     return res.status(400).json({ error: 'town query param must be 100 characters or fewer' });
   }
   try {
-    const data = await aiService.checkSponsor(companyName, town || undefined);
     const stamp = typeof aiService.getSponsorDataStamp === 'function'
       ? await aiService.getSponsorDataStamp()
       : null;
+    const data = await aiService.checkSponsor(companyName, town || undefined);
     res.setHeader('Cache-Control', sponsorCacheControl(stamp));
     res.json(data);
   } catch (err) {
@@ -165,14 +168,14 @@ app.get('/api/sponsor-news', async (_req, res) => {
 
 app.get('/api/sponsor-changes', async (_req, res) => {
   try {
+    const stamp = typeof aiService.getSponsorDataStamp === 'function'
+      ? await aiService.getSponsorDataStamp()
+      : null;
     const data = await aiService.getRecentSponsorMovements();
     // The prepared store changes nightly. Cache only to the next UTC midnight
     // so a fresh publish is picked up promptly. An empty summary means the
     // register did not load: never let the edge keep it.
     if (data.date) {
-      const stamp = typeof aiService.getSponsorDataStamp === 'function'
-        ? await aiService.getSponsorDataStamp()
-        : null;
       res.setHeader('Cache-Control', sponsorCacheControl(stamp));
     } else {
       res.setHeader('Cache-Control', 'no-store');
@@ -202,10 +205,10 @@ app.get('/api/sponsor-directory', async (req, res) => {
   }
   const pageSize = Math.min(rawPageSize, 100);
   try {
-    const data = await queryDirectoryFromStore({ industry, route, q, page, pageSize });
     const stamp = typeof aiService.getSponsorDataStamp === 'function'
       ? await aiService.getSponsorDataStamp()
       : null;
+    const data = await queryDirectoryFromStore({ industry, route, q, page, pageSize });
     res.setHeader('Cache-Control', sponsorCacheControl(stamp));
     res.json(data);
   } catch (err) {

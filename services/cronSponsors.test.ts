@@ -109,6 +109,23 @@ describe('cron sponsor store publishing', () => {
     expect(s.warmSite).toHaveBeenCalledTimes(1);
   });
 
+  it('12 records a null publish as neither a success nor a failure', async () => {
+    const publish = jest.fn().mockResolvedValue(null);
+    const s = await setup({ publish });
+    const res = mockRes();
+    await s.handler({ headers: { authorization: 'Bearer test-secret' }, query: {} } as any, res as any);
+    expect(res.status).not.toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ ok: true, ts: expect.any(String) });
+    expect(s.publishSponsorStore).toHaveBeenCalledTimes(1);
+    expect(s.warmSite).toHaveBeenCalledTimes(1);
+    expect(s.runNews).toHaveBeenCalledTimes(1);
+    const written = s.cacheSets.map(call => call[1]);
+    expect(written.length).toBeGreaterThan(0);
+    for (const record of written) {
+      expect(record).not.toHaveProperty('publishSponsorStore');
+    }
+  });
+
   it('12 reports a publish failure without stopping warmSite or news', async () => {
     const publish = jest.fn().mockRejectedValue(new Error('publish down'));
     const s = await setup({ publish });

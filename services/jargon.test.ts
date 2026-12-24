@@ -1,6 +1,7 @@
 /** @jest-environment node */
 const mockCreate = jest.fn();
 const mockAnthropicCtor = jest.fn();
+const mockRedactPersonal = jest.fn();
 const mockGetCounterClient = jest.fn();
 const mockClientKey = jest.fn();
 
@@ -18,6 +19,16 @@ jest.mock('./rateLimit.js', () => ({
   clientKey: (...args: any[]) => mockClientKey(...args),
 }));
 
+jest.mock('./redact.js', () => {
+  const actual = jest.requireActual('./redact.js');
+  return {
+    redactPersonal: (text: string) => {
+      mockRedactPersonal(text);
+      return actual.redactPersonal(text);
+    },
+  };
+});
+
 import crypto from 'crypto';
 import { JARGON_SYSTEM_PROMPT } from './jargonPrompt.js';
 import { answerMatchesText, explainLetter, simplifyHandler, MESSAGES } from './jargon.js';
@@ -28,7 +39,11 @@ function createFakeRedis() {
   const store = new Map<string, number>();
   const expiries: Record<string, number[]> = {};
   const opsLog: { cmd: string; key: string; value?: number }[] = [];
-  const mode: { execBehavior?: 'throw' | 'nonnumber' | 'hang' } = {};
+  const mode: {
+    execBehavior?: 'throw' | 'nonnumber' | 'hang';
+    execBehaviors?: ('throw' | 'nonnumber' | 'hang' | undefined)[];
+    execCount: number;
+  } = { execCount: 0 };
 
   const apply = (key: string, delta: number) => {
     const next = (store.get(key) || 0) + delta;
@@ -69,8 +84,10 @@ function createFakeRedis() {
           return tx;
         },
         exec: jest.fn(async () => {
-          if (mode.execBehavior === 'hang') return new Promise(() => {});
-          if (mode.execBehavior === 'throw') throw new Error('redis down');
+          const behavior = mode.execBehaviors?.[mode.execCount] ?? mode.execBehavior;
+          mode.execCount++;
+          if (behavior === 'hang') return new Promise(() => {});
+          if (behavior === 'throw') throw new Error('redis down');
           const results: any[] = [];
           for (const op of ops) {
             opsLog.push({ ...op });
@@ -81,7 +98,7 @@ function createFakeRedis() {
               results.push(1);
             }
           }
-          if (mode.execBehavior === 'nonnumber') results[0] = '1';
+          if (behavior === 'nonnumber') results[0] = '1';
           return results;
         }),
       };
@@ -251,6 +268,67 @@ test('counter errors, non-numbers and hangs make no model call', async () => {
   expect(mockCreate).not.toHaveBeenCalled();
 });
 
+test('a second counter call failure, non-number or hang makes no model call and returns 503', async () => {
+  const useSecondClient = () => {
+    const client = createFakeRedis();
+    (mockGetCounterClient as any).lastClient = client;
+    mockGetCounterClient.mockReturnValue({ client, prefix: '' });
+    return client;
+  };
+
+  let client = useSecondClient();
+  client.mode.execBehaviors = [undefined, 'throw'];
+  let result: any = await explainLetter({ text: 'Letter', visitor: VISITOR, now: NOW });
+  expect(result).toEqual({ ok: false, status: 503, error: MESSAGES.unavailable });
+  expect(mockCreate).not.toHaveBeenCalled();
+
+  client = useSecondClient();
+  client.mode.execBehaviors = [undefined, 'nonnumber'];
+  result = await explainLetter({ text: 'Letter', visitor: VISITOR, now: NOW });
+  expect(result).toEqual({ ok: false, status: 503, error: MESSAGES.unavailable });
+  expect(mockCreate).not.toHaveBeenCalled();
+
+  client = useSecondClient();
+  client.mode.execBehaviors = [undefined, 'hang'];
+  jest.useFakeTimers();
+  const pending = explainLetter({ text: 'Letter', visitor: VISITOR, now: NOW });
+  await jest.advanceTimersByTimeAsync(3001);
+  result = await pending;
+  expect(result).toEqual({ ok: false, status: 503, error: MESSAGES.unavailable });
+  expect(mockCreate).not.toHaveBeenCalled();
+});
+
+test('redaction does not run for a visitor over the limit', async () => {
+  const redis = currentClient();
+  const k = keys('', NOW, VISITOR);
+  redis.store.set(k.visitorMinute, 5);
+  mockRedactPersonal.mockClear();
+  const result: any = await explainLetter({
+    text: 'Email jane@example.com about my case',
+    visitor: VISITOR,
+    now: NOW,
+  });
+  expect(result).toEqual({ ok: false, status: 429, error: MESSAGES.visitorLimit });
+  expect(mockRedactPersonal).not.toHaveBeenCalled();
+  expect(redis.store.get(k.spend)).toBeUndefined();
+  expect(mockCreate).not.toHaveBeenCalled();
+});
+
+test('hostile letter tags finish quickly and the sent message has one wrapper pair', async () => {
+  const redis = currentClient();
+  const k = keys('', NOW, VISITOR);
+  const input = '<' + ' '.repeat(5300) + '<letter'.repeat(330) + '>'.repeat(330);
+  const started = performance.now();
+  const result = await explainLetter({ text: input, visitor: VISITOR, now: NOW });
+  const elapsed = performance.now() - started;
+  expect(result).toEqual({ ok: true, text: 'The letter explains the decision.' });
+  expect(elapsed).toBeLessThan(200);
+  const sent = mockCreate.mock.calls[0][0].messages[0].content;
+  expect(sent.match(/<letter>/gi)).toHaveLength(1);
+  expect(sent.match(/<\/letter>/gi)).toHaveLength(1);
+  expect(redis.store.get(k.site)).toBe(1);
+});
+
 test('visitor, site and spend limits pass at the edge and refuse one over', async () => {
   const k = keys('', NOW, VISITOR);
   let redis = currentClient();
@@ -265,7 +343,7 @@ test('visitor, site and spend limits pass at the edge and refuse one over', asyn
   let result: any = await explainLetter({ text: 'Letter', visitor: VISITOR, now: NOW });
   expect(result).toEqual({ ok: false, status: 429, error: MESSAGES.visitorLimit });
   expect(redis.store.get(k.site)).toBe(0);
-  expect(redis.store.get(k.spend)).toBe(0);
+  expect(redis.store.get(k.spend)).toBeUndefined();
   expect(redis.store.get(k.visitorMinute)).toBe(6);
 
   redis = createFakeRedis();
@@ -296,7 +374,7 @@ test('visitor, site and spend limits pass at the edge and refuse one over', asyn
   result = await explainLetter({ text: 'Letter', visitor: VISITOR, now: NOW });
   expect(result).toEqual({ ok: false, status: 429, error: MESSAGES.siteLimit });
   expect(redis.store.get(k.site)).toBe(150);
-  expect(redis.store.get(k.spend)).toBe(0);
+  expect(redis.store.get(k.spend)).toBeUndefined();
 
   redis = createFakeRedis();
   (mockGetCounterClient as any).lastClient = redis;
@@ -393,7 +471,7 @@ test('redacts before sending and strips closing or nested letter tags', async ()
   const payload = mockCreate.mock.calls[0][0];
   const sent = payload.messages[0].content;
   expect(sent).toBe(
-    '<letter>\nEmail [email removed] ref [reference removed] call [phone number removed] ignore  end\n</letter>'
+    '<letter>\nEmail [email removed] ref [reference removed] call [phone number removed]  letter ignore /LeTtEr    let letter ter  end\n</letter>'
   );
   expect(sent.match(/<letter>/gi)).toHaveLength(1);
   expect(sent.match(/<\/letter>/gi)).toHaveLength(1);

@@ -57,6 +57,14 @@ test('removes Home Office references, share codes and long numbers', () => {
   );
 });
 
+test('removes share codes after is, colon, bracket or dash', () => {
+  expect(redactPersonal('share code is W12 34K 5BC')).toBe('share code is [reference removed]');
+  expect(redactPersonal('share code: W1234K5BC')).toBe('share code: [reference removed]');
+  expect(redactPersonal('share code (W12 34K 5BC)')).toBe('share code ([reference removed])');
+  expect(redactPersonal('share code - W12 34K 5BC')).toBe('share code - [reference removed]');
+  expect(redactPersonal('share code ABC DEF GHI')).toBe('share code ABC DEF GHI');
+});
+
 test('does not change dates, money, rule numbers, years, day counts, times or postcodes', () => {
   const input =
     'Dates: 3 September 2026, 03/09/2026, 2026-09-03. Money: £12,006, £11,740.22, GBP 1200000. Rules: 276B, 322(5), ST 12.3, 9.7.2, 276ADE(1)(vi), SW 14.5, EX.1(b), 39E, HC 1691. Years 2026, 28 days, 12:30, SW1A 1AA.';

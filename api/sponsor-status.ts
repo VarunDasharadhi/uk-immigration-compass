@@ -10,6 +10,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!companyName) {
     return res.status(400).json({ error: 'companyName query param is required' });
   }
+  if (companyName.length > 200) {
+    return res.status(400).json({ error: 'companyName query param must be 200 characters or fewer' });
+  }
   const town = String(req.query.town || '').trim();
   if (town.length > 100) {
     return res.status(400).json({ error: 'town query param must be 100 characters or fewer' });
@@ -19,12 +22,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(429).json({ error: 'Too many requests. Please try again in a minute.' });
   }
   try {
-    // checkSponsor answers from the prepared sponsor store when one exists and
-    // only falls back to loading the register when there is no store.
-    const data = await aiService.checkSponsor(companyName, town || undefined);
     const builtAt = typeof aiService.getSponsorDataStamp === 'function'
       ? await aiService.getSponsorDataStamp()
       : null;
+    // checkSponsor answers from the prepared sponsor store when one exists and
+    // only falls back to loading the register when there is no store.
+    const data = await aiService.checkSponsor(companyName, town || undefined);
     // The store is prepared nightly. Cache only to the next UTC midnight so a
     // fresh publish is picked up promptly; cached answers never outlive the day.
     res.setHeader('Cache-Control', sponsorCacheControl(builtAt));
