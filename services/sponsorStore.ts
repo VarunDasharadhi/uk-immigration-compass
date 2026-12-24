@@ -23,6 +23,7 @@ const POINTER_TTL_MS = 60 * 1000;
 const NEW_KEY_TTL_S = 24 * 60 * 60;
 const OLD_KEY_TTL_S = 60 * 60;
 const LOCK_TTL_S = 10 * 60;
+const PREVIEW_TTL_S = 7 * 24 * 60 * 60;
 const DEFAULT_MIN_REGISTER_ROWS = 50000;
 const DROP_LIMIT_PERCENT = 80;
 
@@ -727,7 +728,8 @@ export async function publishStore(
     const lock = await redisRetry(() =>
       client.set(lockKey, lockValue, { nx: true, ex: LOCK_TTL_S })
     );
-    if (!lock) {
+    // A lost reply makes the retry meet our own lock: that one is ours.
+    if (!lock && (await redisRetry(() => client.get(lockKey))) !== lockValue) {
       throw new Error('Another sponsor publish is running');
     }
     locked = true;
@@ -820,8 +822,14 @@ export async function publishStore(
       const oldKeys = [...expireVersions].flatMap(v => Object.values(versionKeys(prefix, v)));
 
       const tx = client.multi();
-      for (const key of newKeys) tx.persist(key);
-      tx.set(currentPointerKey(prefix), pointerValue);
+      if (prefix) {
+        // A preview copy cleans itself up; only the live copy is kept for good.
+        for (const key of newKeys) tx.expire(key, PREVIEW_TTL_S);
+        tx.set(currentPointerKey(prefix), pointerValue, { ex: PREVIEW_TTL_S });
+      } else {
+        for (const key of newKeys) tx.persist(key);
+        tx.set(currentPointerKey(prefix), pointerValue);
+      }
       for (const key of oldKeys) tx.expire(key, OLD_KEY_TTL_S);
       const result = await tx.exec();
       if (Array.isArray(result)) {

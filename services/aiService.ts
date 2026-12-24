@@ -2023,6 +2023,10 @@ export function ensureSponsorDataLoaded(): Promise<void> {
     ]).then(() => {
       // A failed register download resolves too: let the next request try again.
       if (workerRegister.length === 0) sponsorDataLoadPromise = null;
+    }).catch(err => {
+      // Never keep a failed load: the next request must be able to try again.
+      sponsorDataLoadPromise = null;
+      throw err;
     });
   }
   return sponsorDataLoadPromise;

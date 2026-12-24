@@ -9,8 +9,8 @@ const UAN_RE = /\b\d{4}(?:[ -]?\d{4}){3}\b/g;
 // The part after "0" must not follow a comma, dot, dash or slash, so the end of
 // £10,000 or of 2026-09-03 is never read as the start of a phone number.
 const UK_PHONE_RE =
-  /(?<!\d)(?:\(?(?:\+44|0044)[\s.()\-]*(?:0[\s.()\-]*)?\d(?:[\s.()\-]*\d){8,9}|(?<![\d,.\-\/])\(?0[\s.()\-]*[1-9](?:[\s.()\-]*\d){8,9})(?!\d)/g;
-const INTL_PHONE_RE = /(?:\+|(?<![\d,.\-\/])00)\d(?:[\s.()\-]*\d){7,14}(?!\d)/g;
+  /(?<!\d)(?:\(?(?:\+44|0044)[\s.()\-]*(?:0[\s.()\-]*)?\d(?:[\s.()\-]*\d){8,9}|(?<!\d[,.\-\/]?)\(?0[\s.()\-]*[1-9](?:[\s.()\-]*\d){8,9})(?!\d)/g;
+const INTL_PHONE_RE = /(?:\+|(?<!\d[,.\-\/]?)00)\d(?:[\s.()\-]*\d){7,14}(?!\d)/g;
 const GWF_RE = /\bGWF\d{9}\b/gi;
 const IHS_RE = /\bIHS[A-Za-z0-9]{9,}\b/gi;
 const COS_RE = /\bC[A-Za-z0-9]{10}\b/g;

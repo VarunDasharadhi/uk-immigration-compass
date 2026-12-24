@@ -95,4 +95,5 @@ test('money and dates next to other numbers are never read as a phone number', (
     expect(redactPersonal(text)).toBe(text);
   }
   expect(redactPersonal('Tel: (020) 7946 0958')).toBe('Tel: [phone number removed]');
+  expect(redactPersonal('Tel.020 7946 0958')).toBe('Tel.[phone number removed]');
 });

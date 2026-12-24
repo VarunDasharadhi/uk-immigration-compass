@@ -46,14 +46,16 @@ export function getCounterClient(): { client: Redis; prefix: string } | null {
     const token = process.env.KV_REST_API_TOKEN;
     if (!token) return null;
     return {
-      client: new Redis({ url, token, retry: false }),
+      // `retry: false` still sends twice in this client; zero retries is what is meant.
+      client: new Redis({ url, token, retry: { retries: 0 } }),
       prefix: 'preview:',
     };
   }
   const token = process.env.KV_REST_API_TOKEN;
   if (!token) return null;
   return {
-    client: new Redis({ url, token, retry: false }),
+    // `retry: false` still sends twice in this client; zero retries is what is meant.
+      client: new Redis({ url, token, retry: { retries: 0 } }),
     prefix: '',
   };
 }

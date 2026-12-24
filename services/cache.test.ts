@@ -32,7 +32,7 @@ describe('getCounterClient constructor options', () => {
     expect(ctor).toHaveBeenCalledWith({
       url: 'https://redis.example',
       token: 'token-value',
-      retry: false,
+      retry: { retries: 0 },
     });
   });
 
@@ -49,7 +49,24 @@ describe('getCounterClient constructor options', () => {
     expect(ctor).toHaveBeenCalledWith({
       url: 'https://redis.example',
       token: 'token-value',
-      retry: false,
+      retry: { retries: 0 },
     });
+  });
+
+  it('sends a refund once, even when the reply is lost', async () => {
+    process.env.KV_REST_API_URL = 'https://redis.example';
+    process.env.KV_REST_API_TOKEN = 'token-value';
+    delete process.env.VERCEL_ENV;
+    jest.resetModules();
+    const originalFetch = global.fetch;
+    const send = jest.fn().mockRejectedValue(new Error('socket hang up'));
+    global.fetch = send as unknown as typeof fetch;
+    try {
+      const cache = await import('./cache.js');
+      await expect(cache.getCounterClient()!.client.incrby('k', -5)).rejects.toThrow();
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 });

@@ -98,7 +98,11 @@ async function adjustCounter(client: any, key: string, delta: number): Promise<v
 }
 
 function removeLetterTags(text: string): string {
-  return text.replace(/[<>]/g, ' ');
+  // "<£29,000" keeps its meaning; every other angle bracket becomes a space.
+  return text
+    .replace(/<(?=\s?[£\d])/g, ' less than ')
+    .replace(/>(?=\s?[£\d])/g, ' more than ')
+    .replace(/[<>]/g, ' ');
 }
 
 function visitorIdFor(visitor: string, cronSecret: string, utcDate: string): string {

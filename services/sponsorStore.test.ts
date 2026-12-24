@@ -111,7 +111,7 @@ class FakeRedis {
     const ops: (() => Promise<any>)[] = [];
     const tx: any = {
       persist: (key: string) => { ops.push(() => this.persist(key)); return tx; },
-      set: (key: string, value: any) => { ops.push(() => this.set(key, value)); return tx; },
+      set: (key: string, value: any, options?: any) => { ops.push(() => this.set(key, value, options)); return tx; },
       expire: (key: string, seconds: number) => { ops.push(() => this.expire(key, seconds)); return tx; },
       exec: async () => {
         const results: any[] = [];
@@ -775,6 +775,23 @@ describe('sponsor store writer safety and encoding', () => {
     for (const key of secondKeys) expect(fake.ttls.get(key)).toBeNull();
   });
 
+  it('6 a preview copy expires by itself after a week, also after a second publish', async () => {
+    jest.resetModules();
+    const fake = new FakeRedis();
+    const target = { client: fake, prefix: 'preview:' };
+    jest.doMock('./cache.js', () => makeCacheDouble(new Map(), { targets: () => target }));
+    const store = await import('./sponsorStore.js');
+    const setOptions: any[] = [];
+    const realSet = fake.set.bind(fake) as (...args: any[]) => Promise<any>;
+    fake.set = (async (...args: any[]) => { setOptions.push(args); return realSet(...args); }) as any;
+    const first = await store.publishStore(target, minimalPieces(2, '2026-12-22'), { minRegisterRows: 1 });
+    const keys = [...fake.data.keys()].filter(k => k.includes(first.version));
+    expect(keys.length).toBe(4);
+    for (const key of keys) expect(fake.ttls.get(key)).toBe(7 * 24 * 3600);
+    const pointerWrite = setOptions.find(args => args[0] === store.currentPointerKey('preview:'));
+    expect(pointerWrite[2]).toEqual({ ex: 7 * 24 * 3600 });
+  });
+
   it('10 preview never writes without FILL_PREVIEW_STORE, and then only preview keys', async () => {
     process.env.VERCEL_ENV = 'preview';
     process.env.KV_REST_API_URL = 'https://redis.example';
@@ -1158,6 +1175,30 @@ describe('history compressed hash', () => {
 });
 
 describe('history bucket reads with a hash client', () => {
+  it('a failed first load does not block the next request', async () => {
+    jest.resetModules();
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500, text: async () => '' }) as unknown as typeof fetch;
+    const fake = new FakeRedis();
+    const storeMap = new Map<string, any>();
+    storeMap.set('history-buckets-primed-at', { data: Date.now(), savedAt: Date.now() });
+    jest.doMock('./cache.js', () => makeCacheDouble(storeMap, { targets: () => ({ client: fake, prefix: '' }) }));
+    const realHmget = fake.hmget.bind(fake);
+    fake.hmget = async () => { throw new Error('redis down'); };
+    try {
+      const ai = await import('./aiService.js');
+      await expect(ai.ensureSponsorDataLoaded()).rejects.toThrow('redis down');
+      fake.hmget = realHmget;
+      await expect(ai.ensureSponsorDataLoaded()).resolves.toBeUndefined();
+    } finally {
+      global.fetch = originalFetch;
+      errorSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+
   it('throws when HMGET fails instead of falling back to old keys', async () => {
     jest.resetModules();
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
