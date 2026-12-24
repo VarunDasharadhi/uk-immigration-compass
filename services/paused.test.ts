@@ -280,7 +280,7 @@ test('test_4_nightly_job_refreshes_feeds', async () => {
   const failedRes = mockRes();
   await handler({ headers: { authorization: 'Bearer test-secret' } } as any, failedRes as any);
   expect(failedRes.status).toHaveBeenCalledWith(500);
-  expect(failedRes.json).toHaveBeenCalledWith({ ok: false, failed: ['refreshSponsorRegister'] });
+  expect(failedRes.json).toHaveBeenCalledWith({ ok: false, failed: ['refreshSponsorRegister', 'publishSponsorStore'] });
   expect(refreshPetitions).toHaveBeenCalledTimes(1);
   expect(refreshAllHistoryBuckets).toHaveBeenCalledTimes(1);
 });

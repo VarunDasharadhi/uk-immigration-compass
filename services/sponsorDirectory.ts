@@ -9,6 +9,7 @@
  */
 
 import * as aiService from './aiService.js';
+import * as sponsorStore from './sponsorStore.js';
 import type { RegisterEntry } from './aiService.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { SIC_SECTION_LABELS, SicSectionId } from './sicSections.js';
@@ -194,8 +195,11 @@ export interface DirectoryQueryParams extends DirectoryFilters {
   pageSize?: number;
 }
 
-export function queryDirectory(params: DirectoryQueryParams): SponsorDirectoryResponse {
-  const rows = getDirectory();
+function buildDirectoryResponse(
+  rows: DirectoryRow[],
+  params: DirectoryQueryParams,
+  mapGeneratedAt: string
+): SponsorDirectoryResponse {
   const filters: DirectoryFilters = { industry: params.industry, route: params.route, q: params.q };
   const filtered = filterRows(rows, filters);
   const { industries, routes } = computeFacets(rows, filters);
@@ -209,8 +213,96 @@ export function queryDirectory(params: DirectoryQueryParams): SponsorDirectoryRe
     items: paginate(filtered, page, pageSize).map(toEntry),
     industries,
     routes,
-    mapGeneratedAt: activeArtifact.generatedAt,
+    mapGeneratedAt,
   };
+}
+
+export function queryDirectory(params: DirectoryQueryParams): SponsorDirectoryResponse {
+  return buildDirectoryResponse(getDirectory(), params, activeArtifact.generatedAt);
+}
+
+export async function queryDirectoryFromStore(
+  params: DirectoryQueryParams
+): Promise<SponsorDirectoryResponse> {
+  let pointer: sponsorStore.SponsorStorePointer | null;
+  try {
+    pointer = await sponsorStore.getSponsorStorePointer();
+  } catch (err) {
+    if (sponsorStore.isSponsorStoreError(err)) {
+      console.error('[SponsorDirectory] Store pointer read failed:', err);
+      throw new Error('We could not load the sponsor register just now. Please try again shortly.');
+    }
+    throw err;
+  }
+  if (!pointer) {
+    await aiService.ensureSponsorDataLoaded();
+    return queryDirectory(params);
+  }
+
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 24;
+  const industry = params.industry || 'all';
+  const route = params.route || 'all';
+  const q = params.q ?? '';
+  const hasQuery = q.trim() !== '';
+  const filterCount = (industry !== 'all' ? 1 : 0) + (route !== 'all' ? 1 : 0);
+
+  if (page === 1 && pageSize === 24 && !hasQuery && filterCount <= 1) {
+    try {
+      const first = await sponsorStore.readDirectoryFirst(industry, route);
+      if (first) return first;
+    } catch (err) {
+      if (sponsorStore.isSponsorStoreError(err)) {
+        console.error('[SponsorDirectory] First view read failed:', err);
+        throw new Error('We could not load the sponsor register just now. Please try again shortly.');
+      }
+      throw err;
+    }
+  }
+
+  try {
+    const data = await sponsorStore.readDirectoryRows();
+    return buildDirectoryResponse(data.rows, params, data.mapGeneratedAt);
+  } catch (err) {
+    if (sponsorStore.isSponsorStoreError(err)) {
+      console.error('[SponsorDirectory] Rows read failed:', err);
+      throw new Error('We could not load the sponsor register just now. Please try again shortly.');
+    }
+    throw err;
+  }
+}
+
+export function buildDirectoryStorePayloadForPublish(): {
+  rows: DirectoryRow[];
+  first: Record<string, SponsorDirectoryResponse>;
+  mapGeneratedAt: string;
+} {
+  const rows = getDirectory();
+  const mapGeneratedAt = activeArtifact.generatedAt;
+  const first: Record<string, SponsorDirectoryResponse> = {};
+  const allResponse = buildDirectoryResponse(
+    rows,
+    { industry: 'all', route: 'all', q: '', page: 1, pageSize: 24 },
+    mapGeneratedAt
+  );
+  first['all|all'] = allResponse;
+  for (const industry of allResponse.industries) {
+    if (industry.id === 'all') continue;
+    first[`${industry.id}|all`] = buildDirectoryResponse(
+      rows,
+      { industry: industry.id, route: 'all', q: '', page: 1, pageSize: 24 },
+      mapGeneratedAt
+    );
+  }
+  for (const route of allResponse.routes) {
+    if (route.id === 'all') continue;
+    first[`all|${route.id}`] = buildDirectoryResponse(
+      rows,
+      { industry: 'all', route: route.id, q: '', page: 1, pageSize: 24 },
+      mapGeneratedAt
+    );
+  }
+  return { rows, first, mapGeneratedAt };
 }
 
 export function isValidIndustryId(id: string): boolean {

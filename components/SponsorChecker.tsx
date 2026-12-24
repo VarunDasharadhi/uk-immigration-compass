@@ -8,7 +8,7 @@ import { Reveal } from './Reveal';
 import { PageHero } from './PageHero';
 import { prefetchSponsorDirectory } from './SponsorDirectory';
 import { SponsorsArt } from './bandArt';
-import { cacheGet, cacheSet, cacheHas } from '../utils/cache';
+import { cacheGet, cacheSet, cacheHas, cacheAgeMs } from '../utils/cache';
 import { buildCompanyDetailsLinks, buildOpenRolesLinks } from '../utils/companyLinks';
 import { CompanyLookupResult } from '../types';
 import { SponsorDirectory } from './SponsorDirectory';
@@ -64,23 +64,37 @@ export const SponsorChecker: React.FC = () => {
     // Warm the sponsor directory cache in the background so opening
     // Browse Sponsors renders instantly instead of waiting on a fetch.
     prefetchSponsorDirectory();
-    if (cacheHas('sponsors:changes')) {
-      setMovements(cacheGet<SponsorMovements>('sponsors:changes') ?? null);
+    const cached = cacheGet<SponsorMovements>('sponsors:changes');
+    if (cached) {
+      setMovements(cached);
       setChangesLoading(false);
-      return;
+    } else {
+      setChangesLoading(true);
     }
+    let cancelled = false;
     const loadChanges = async () => {
       try {
         const data = await apiClient.fetchSponsorChanges();
+        if (cancelled) return;
         cacheSet('sponsors:changes', data);
         setMovements(data);
       } catch (err) {
         console.error('Error loading sponsor changes:', err);
       } finally {
-        setChangesLoading(false);
+        if (!cancelled) setChangesLoading(false);
       }
     };
+    // Always refresh in the background, even when a cached copy was shown.
     loadChanges();
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (cacheAgeMs('sponsors:changes') > 5 * 60 * 1000) loadChanges();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -497,7 +511,7 @@ export const SponsorChecker: React.FC = () => {
         </div>
 
         {/* Right Column: Recently Added & Revoked Sponsors */}
-        <div className="bg-slate-900 rounded-3xl p-6 md:p-8 text-white h-full relative overflow-hidden">
+        <div className="bg-slate-900 rounded-3xl p-6 md:p-8 text-white relative overflow-hidden">
           <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/20 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none"></div>
 
           <div className="relative z-10">

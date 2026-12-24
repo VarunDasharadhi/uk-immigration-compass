@@ -3,7 +3,7 @@ import { apiClient } from '../services/apiClient';
 import { SponsorDirectoryEntry, SponsorDirectoryFacet, SponsorDirectoryResponse } from '../types';
 import { Search, Filter, AlertCircle, ChevronRight } from 'lucide-react';
 import { Reveal } from './Reveal';
-import { cacheGet, cacheSet, cacheHas, cacheDelete, cacheKeys } from '../utils/cache';
+import { cacheGet, cacheSet, cacheHas, cacheDelete, cacheKeys, cacheAgeMs } from '../utils/cache';
 
 const PAGE_SIZE = 24;
 const DEBOUNCE_MS = 350;
@@ -73,8 +73,10 @@ export const SponsorDirectory: React.FC<SponsorDirectoryProps> = ({ onSelectComp
     const id = ++requestId.current;
     setError(null);
     // Register data only changes daily, so a filter combination seen before
-    // this session renders straight from cache with no network round trip.
-    const cached = cacheGet<SponsorDirectoryResponse>(dirKey(industry, route, debouncedQuery));
+    // this session renders straight from cache. A copy older than 10 minutes
+    // still shows at once but is refreshed and replaced.
+    const key = dirKey(industry, route, debouncedQuery);
+    const cached = cacheGet<SponsorDirectoryResponse>(key);
     if (cached) {
       setItems(cached.items);
       setTotal(cached.total);
@@ -83,14 +85,15 @@ export const SponsorDirectory: React.FC<SponsorDirectoryProps> = ({ onSelectComp
       setMapGeneratedAt(cached.mapGeneratedAt);
       setPage(1);
       setLoading(false);
-      return;
+      if (cacheAgeMs(key) <= 10 * 60 * 1000) return;
+    } else {
+      setLoading(true);
     }
-    setLoading(true);
     apiClient
       .fetchSponsorDirectory({ industry, route, q: debouncedQuery, page: 1, pageSize: PAGE_SIZE })
       .then(res => {
         if (id !== requestId.current) return;
-        cacheSet(dirKey(industry, route, debouncedQuery), res);
+        cacheSet(key, res);
         setItems(res.items);
         setTotal(res.total);
         setIndustries(res.industries);

@@ -160,7 +160,7 @@ test('test_6_cron_records_only_fulfilled_not_skipped_steps_and_write_error_chang
   await handler({ headers: { authorization: 'Bearer test-secret' } } as any, res as any);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ ok: false, failed: ['refreshSponsorRegister'] });
+  expect(res.json).toHaveBeenCalledWith({ ok: false, failed: ['refreshSponsorRegister', 'publishSponsorStore'] });
   expect(cacheGetFresh).toHaveBeenCalledWith('health:last-success:v1');
   expect(cacheSet).toHaveBeenCalledTimes(1);
   const [key, written] = cacheSet.mock.calls[0];
@@ -199,6 +199,7 @@ function lastSuccessMap(overrides: Record<string, string> = {}) {
     refreshPetitions: new Date(now - 60 * 60 * 1000).toISOString(),
     refreshSponsorRegister: new Date(now - 49 * 60 * 60 * 1000).toISOString(),
     news: new Date(now - 100 * 60 * 60 * 1000).toISOString(),
+    publishSponsorStore: new Date(now - 60 * 60 * 1000).toISOString(),
     ...overrides,
   };
 }
@@ -258,6 +259,7 @@ test('test_7_health_lists_stale_steps_on_both_api_health_and_server_js', async (
     'refreshPetitions',
     'refreshSponsorRegister',
     'refreshAllHistoryBuckets',
+    'publishSponsorStore',
   ]);
 
   freshModules();

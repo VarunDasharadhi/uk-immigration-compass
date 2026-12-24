@@ -15,7 +15,8 @@ import * as aiService from './services/aiService.js';
 import * as companiesHouse from './services/companiesHouse.js';
 import * as alerts from './services/alerts.js';
 import { getFeed, getArchive } from './services/news/feed.js';
-import { queryDirectory, isValidIndustryId } from './services/sponsorDirectory.js';
+import { queryDirectoryFromStore, isValidIndustryId } from './services/sponsorDirectory.js';
+import { sponsorCacheControl } from './services/edgeCache.js';
 import * as cache from './services/cache.js';
 
 const serverFile = fileURLToPath(import.meta.url);
@@ -44,7 +45,7 @@ app.use((req, res, next) => {
 // ─── API routes ───────────────────────────────────────────────────────────────
 
 const LAST_SUCCESS_KEY = 'health:last-success:v1';
-const HEALTH_REQUIRED_STEPS = ['refreshPetitions', 'refreshSponsorRegister', 'refreshAllHistoryBuckets'];
+const HEALTH_REQUIRED_STEPS = ['refreshPetitions', 'refreshSponsorRegister', 'refreshAllHistoryBuckets', 'publishSponsorStore'];
 const HEALTH_STALE_AFTER_MS = 48 * 60 * 60 * 1000;
 
 function toLastSuccess(raw) {
@@ -113,9 +114,11 @@ app.get('/api/updates-archive', async (_req, res) => {
 app.get('/api/petitions', async (_req, res) => {
   try {
     const data = await aiService.getPetitions();
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=3600');
     res.json(data);
   } catch (err) {
     console.error('[/api/petitions]', err);
+    res.setHeader('Cache-Control', 'no-store');
     res.status(500).json({ error: 'Something went wrong fetching petitions.' });
   }
 });
@@ -137,6 +140,10 @@ app.get('/api/sponsor-status', async (req, res) => {
   }
   try {
     const data = await aiService.checkSponsor(companyName, town || undefined);
+    const stamp = typeof aiService.getSponsorDataStamp === 'function'
+      ? await aiService.getSponsorDataStamp()
+      : null;
+    res.setHeader('Cache-Control', sponsorCacheControl(stamp));
     res.json(data);
   } catch (err) {
     console.error('[/api/sponsor-status]', err);
@@ -162,15 +169,21 @@ app.get('/api/sponsor-news', async (_req, res) => {
 app.get('/api/sponsor-changes', async (_req, res) => {
   try {
     const data = await aiService.getRecentSponsorMovements();
-    // This route is served by the catch-all (no dedicated function), so
-    // without an explicit header Vercel's default (max-age=0) meant the edge
-    // never cached it and every request paid the full ledger scan on a cold
-    // instance. The ledger only changes when the register refreshes daily.
-    // An empty summary means the register did not load: never let the edge keep it.
-    res.setHeader('Cache-Control', data.date ? 's-maxage=86400, stale-while-revalidate=604800' : 'no-store');
+    // The prepared store changes nightly. Cache only to the next UTC midnight
+    // so a fresh publish is picked up promptly. An empty summary means the
+    // register did not load: never let the edge keep it.
+    if (data.date) {
+      const stamp = typeof aiService.getSponsorDataStamp === 'function'
+        ? await aiService.getSponsorDataStamp()
+        : null;
+      res.setHeader('Cache-Control', sponsorCacheControl(stamp));
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     res.json(data);
   } catch (err) {
     console.error('[/api/sponsor-changes]', err);
+    res.setHeader('Cache-Control', 'no-store');
     res.status(500).json({ error: 'Something went wrong loading recent sponsor changes.' });
   }
 });
@@ -192,8 +205,11 @@ app.get('/api/sponsor-directory', async (req, res) => {
   }
   const pageSize = Math.min(rawPageSize, 100);
   try {
-    await aiService.ensureSponsorDataLoaded();
-    const data = queryDirectory({ industry, route, q, page, pageSize });
+    const data = await queryDirectoryFromStore({ industry, route, q, page, pageSize });
+    const stamp = typeof aiService.getSponsorDataStamp === 'function'
+      ? await aiService.getSponsorDataStamp()
+      : null;
+    res.setHeader('Cache-Control', sponsorCacheControl(stamp));
     res.json(data);
   } catch (err) {
     console.error('[/api/sponsor-directory]', err);

@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import * as aiService from '../services/aiService.js';
 import { checkRateLimit, clientKey } from '../services/rateLimit.js';
+import { sponsorCacheControl } from '../services/edgeCache.js';
 
 export const config = { maxDuration: 60 };
 
@@ -18,18 +19,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(429).json({ error: 'Too many requests. Please try again in a minute.' });
   }
   try {
-    // Register/revoked-index are in-memory only and this function runs
-    // isolated from the cron job that normally populates them — load them
-    // into this instance first if they aren't here yet.
-    await aiService.ensureSponsorDataLoaded();
+    // checkSponsor answers from the prepared sponsor store when one exists and
+    // only falls back to loading the register when there is no store.
     const data = await aiService.checkSponsor(companyName, town || undefined);
-    // Cache per-company results. Was s-maxage=3600, the only endpoint left on
-    // an hourly edge TTL: the revalidation blocked instead of serving stale, so
-    // the first visitor after every hour paid the full register download (8.5s
-    // measured in production). The register only refreshes nightly, so an
-    // answer cannot be fresher than a day regardless; this now matches every
-    // other read endpoint.
-    res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate=604800');
+    const builtAt = typeof aiService.getSponsorDataStamp === 'function'
+      ? await aiService.getSponsorDataStamp()
+      : null;
+    // The store is prepared nightly. Cache only to the next UTC midnight so a
+    // fresh publish is picked up promptly; cached answers never outlive the day.
+    res.setHeader('Cache-Control', sponsorCacheControl(builtAt));
     res.status(200).json(data);
   } catch (err) {
     console.error('[/api/sponsor-status]', err);

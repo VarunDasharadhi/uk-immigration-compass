@@ -7,6 +7,8 @@ import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, Sponsor
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { legalName, LegalName } from '../utils/legalName.js';
+import * as sponsorStore from './sponsorStore.js';
+import { gzipTextToBase64, gunzipBase64ToText, hsetBatched } from './sponsorStore.js';
 
 export { canonicalName };
 
@@ -257,15 +259,15 @@ function narrowToTown(entries: RegisterEntry[], town: string | undefined): Regis
 const EXACT_AMBIGUOUS_NOTE =
   'We are not sure which company is meant. Choose the company you intended from the matches below.';
 
-function searchRegisterExact(name: string, town?: string): ExactSponsorMatch | null {
-  if (workerRegister.length === 0) return null;
+function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string): ExactSponsorMatch | null {
+  if (pool.length === 0) return null;
   const qRaw = name.toLowerCase().trim();
   const q = legalName(name);
-  const rawMatches = workerRegister.filter(e => e.name.toLowerCase().trim() === qRaw);
+  const rawMatches = pool.filter(e => e.name.toLowerCase().trim() === qRaw);
   if (rawMatches.length > 0) {
     let entries = rawMatches;
     if (q.base && !q.form) {
-      const sameBase = workerRegister.filter(e => legalName(e.name).base === q.base);
+      const sameBase = pool.filter(e => legalName(e.name).base === q.base);
       if (sameBase.some(e => legalName(e.name).form)) {
         entries = sameBase;
       }
@@ -288,7 +290,7 @@ function searchRegisterExact(name: string, town?: string): ExactSponsorMatch | n
   if (!q.base) return null;
 
   const matches = narrowToTown(
-    workerRegister.filter(e => matchesLegalQuery(q, legalName(e.name))),
+    pool.filter(e => matchesLegalQuery(q, legalName(e.name))),
     town
   );
   if (matches.length > 0) {
@@ -316,7 +318,7 @@ function searchRegisterExact(name: string, town?: string): ExactSponsorMatch | n
   }
 
   const tradeMatches = narrowToTown(
-    workerRegister.filter(e => matchesTradeQuery(q, legalName(e.name))),
+    pool.filter(e => matchesTradeQuery(q, legalName(e.name))),
     town
   );
   if (tradeMatches.length > 0) {
@@ -459,10 +461,15 @@ function collectCandidatesFromPool(qNorm: string, pool: RegisterEntry[], limit: 
 // companies that happen to share a word. Each candidate is tagged with which
 // pool it came from so the UI never presents a revoked suggestion as if it
 // were live.
-function searchRegisterCandidates(name: string, limit: number = 5): SponsorCandidate[] {
+function searchRegisterCandidates(
+  activePool: RegisterEntry[],
+  revokedPool: RegisterEntry[],
+  name: string,
+  limit: number = 5
+): SponsorCandidate[] {
   const qNorm = canonicalName(name);
-  const active = collectCandidatesFromPool(qNorm, workerRegister, limit).map(e => toCandidate(e, 'Licensed'));
-  const revoked = collectCandidatesFromPool(qNorm, revokedRegister, limit).map(e => toCandidate(e, 'Revoked'));
+  const active = collectCandidatesFromPool(qNorm, activePool, limit).map(e => toCandidate(e, 'Licensed'));
+  const revoked = collectCandidatesFromPool(qNorm, revokedPool, limit).map(e => toCandidate(e, 'Revoked'));
 
   // Interleave rather than concatenate: without this, `limit` active matches
   // would crowd out a genuinely-relevant revoked one before it ever gets seen.
@@ -709,7 +716,17 @@ export async function getUpdatesArchive(): Promise<NewsItem[]> {
 // Parliament's petitions API is public and needs no API key, unlike the other
 // feeds — so this has no MOCK/no-key fallback, just cache-then-refresh.
 export async function getPetitions(): Promise<PetitionsResult> {
-  const cached = await cache.get('petitions:v4');
+  let cached: any;
+  const getFresh = (cache as any).getFresh;
+  if (typeof getFresh === 'function') {
+    try {
+      cached = await getFresh('petitions:v4');
+    } catch {
+      cached = await cache.get('petitions:v4');
+    }
+  } else {
+    cached = await cache.get('petitions:v4');
+  }
   // Shape guard per the cached-value gotcha: never serve a value the client
   // can't render, refresh instead.
   if (cached && Array.isArray(cached.petitions)) return cached;
@@ -749,6 +766,27 @@ function isSponsorMovementsValue(value: unknown): value is SponsorMovements {
  * shared across instances through Redis; the scan reads only cached buckets.
  */
 export async function getRecentSponsorMovements(): Promise<SponsorMovements> {
+  let pointer: sponsorStore.SponsorStorePointer | null;
+  try {
+    pointer = await sponsorStore.getSponsorStorePointer();
+  } catch (err) {
+    if (sponsorStore.isSponsorStoreError(err)) {
+      console.error('[SponsorStore] Pointer read failed:', err);
+      throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
+    }
+    throw err;
+  }
+  if (pointer) {
+    try {
+      return await sponsorStore.readMovements();
+    } catch (err) {
+      if (sponsorStore.isSponsorStoreError(err)) {
+        console.error('[SponsorStore] Movements read failed:', err);
+        throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
+      }
+      throw err;
+    }
+  }
   if (recentMovementsCache && Date.now() - recentMovementsCache.at < RECENT_CHANGES_TTL_MS) {
     return recentMovementsCache.data;
   }
@@ -789,6 +827,19 @@ export async function getRecentSponsorChanges(): Promise<SponsorChangeItem[]> {
   return (await getRecentSponsorMovements()).items;
 }
 
+export async function getSponsorDataStamp(): Promise<string | null> {
+  try {
+    const pointer = await sponsorStore.getSponsorStorePointer();
+    return pointer ? pointer.builtAt : null;
+  } catch (err) {
+    if (sponsorStore.isSponsorStoreError(err)) {
+      console.error('[SponsorStore] Stamp read failed:', err);
+      throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
+    }
+    throw err;
+  }
+}
+
 /** Called after the register refresh so the sidebar never shows yesterday's ledger. */
 export async function invalidateRecentSponsorChanges(): Promise<void> {
   recentMovementsCache = null;
@@ -808,7 +859,10 @@ export async function invalidateRecentSponsorChanges(): Promise<void> {
 // separately for the user to confirm, never auto-resolved (see
 // searchRegisterCandidates for why even a single fuzzy candidate isn't safe
 // to treat as a confirmed identity match).
-async function buildLicensedResult(rows: RegisterEntry[]): Promise<SponsorCheckResult> {
+async function buildLicensedResult(
+  rows: RegisterEntry[],
+  lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>
+): Promise<SponsorCheckResult> {
   const reg = rows[0];
   const routes = [...new Set(rows.map(r => r.route).filter(Boolean))];
   const typeRatings = [...new Set(rows.map(r => r.typeRating).filter(Boolean))];
@@ -820,7 +874,7 @@ async function buildLicensedResult(rows: RegisterEntry[]): Promise<SponsorCheckR
 
   // Grant date/history come from our own pre-fetched historical ledger, not a
   // live lookup — this never blocks on a network call.
-  const records = await findCompanyRecords(reg.name);
+  const records = await lookupRecords(reg.name);
   const history = buildHistoryFromRecords(records);
 
   return {
@@ -848,7 +902,8 @@ interface ExternalHistoryRecord {
 const historyBucketCache = new Map<string, ExternalHistoryRecord[]>();
 
 const HISTORY_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
-const HISTORY_READ_BATCH_SIZE = 50;
+const HISTORY_READ_BATCH_SIZE = 100;
+const HISTORY_HASH_KEY = 'history-gz:v1';
 
 function allHistoryPrefixes(): string[] {
   const chars = HISTORY_ALPHABET.split('');
@@ -926,17 +981,144 @@ function parseHistoryText(text: string): ExternalHistoryRecord[] {
   return records;
 }
 
+function historyReadClient(): any | null {
+  const getter = (cache as any).getSponsorStoreClient;
+  if (typeof getter !== 'function') return null;
+  try {
+    return getter('read')?.client ?? null;
+  } catch {
+    return null;
+  }
+}
+
+type HistoryWriteMode =
+  | { kind: 'hash'; client: any }
+  | { kind: 'local' }
+  | { kind: 'none' };
+
+function historyWriteMode(): HistoryWriteMode {
+  if (process.env.VERCEL_ENV === 'preview') return { kind: 'none' };
+  const getter = (cache as any).getSponsorStoreClient;
+  if (typeof getter === 'function') {
+    try {
+      const target = getter('write');
+      if (target?.client) return { kind: 'hash', client: target.client };
+    } catch {
+      // fall back to local cache below
+    }
+  }
+  return { kind: 'local' };
+}
+
+async function readHistoryHashFields(
+  client: any,
+  prefixes: string[]
+): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (let i = 0; i < prefixes.length; i += HISTORY_READ_BATCH_SIZE) {
+    const chunk = prefixes.slice(i, i + HISTORY_READ_BATCH_SIZE);
+    const res = await client.hmget(HISTORY_HASH_KEY, ...chunk);
+    let values: (string | null)[];
+    if (Array.isArray(res)) {
+      values = chunk.map((_, index) => (typeof res[index] === 'string' ? res[index] : null));
+    } else if (res && typeof res === 'object') {
+      values = chunk.map(prefix => {
+        const value = (res as Record<string, unknown>)[prefix];
+        return typeof value === 'string' ? value : null;
+      });
+    } else {
+      values = chunk.map(() => null);
+    }
+    chunk.forEach((prefix, index) => out.set(prefix, values[index]));
+  }
+  return out;
+}
+
+async function readOldHistoryText(prefix: string): Promise<string | null> {
+  const cached = await cache.get(`history-bucket:${prefix}`);
+  return typeof cached === 'string' ? cached : null;
+}
+
+// Search-time read: cache only, never a live fetch. Reads the compressed hash
+// with HMGET in batches of 100 and falls back to the old per-bucket key when
+// the hash has no field for a prefix.
+async function fetchHistoryBuckets(prefixes: string[]): Promise<Map<string, ExternalHistoryRecord[]>> {
+  const result = new Map<string, ExternalHistoryRecord[]>();
+  const missing: string[] = [];
+  for (const prefix of prefixes) {
+    const cached = historyBucketCache.get(prefix);
+    if (cached !== undefined) result.set(prefix, cached);
+    else missing.push(prefix);
+  }
+  if (missing.length === 0) return result;
+
+  const client = historyReadClient();
+  let hashValues: Map<string, string | null> | null = null;
+  if (client) {
+    try {
+      hashValues = await readHistoryHashFields(client, missing);
+    } catch (err) {
+      console.error('[SponsorHistory] Compressed hash read failed:', err);
+      hashValues = null;
+    }
+  }
+
+  if (hashValues) {
+    for (const prefix of missing) {
+      const field = hashValues.get(prefix);
+      let text: string | null = null;
+      if (typeof field === 'string') {
+        try {
+          text = gunzipBase64ToText(field);
+        } catch (err) {
+          console.error(`[SponsorHistory] Could not decode bucket ${prefix}:`, err);
+          text = null;
+        }
+      }
+      if (text === null) text = await readOldHistoryText(prefix);
+      if (text !== null) {
+        const records = parseHistoryText(text);
+        historyBucketCache.set(prefix, records);
+        result.set(prefix, records);
+      } else {
+        result.set(prefix, []);
+      }
+    }
+    return result;
+  }
+
+  for (let i = 0; i < missing.length; i += HISTORY_READ_BATCH_SIZE) {
+    const chunk = missing.slice(i, i + HISTORY_READ_BATCH_SIZE);
+    const lists = await Promise.all(
+      chunk.map(async prefix => {
+        const text = await readOldHistoryText(prefix);
+        if (text === null) return { prefix, records: null as ExternalHistoryRecord[] | null };
+        const records = parseHistoryText(text);
+        historyBucketCache.set(prefix, records);
+        return { prefix, records };
+      })
+    );
+    for (const item of lists) result.set(item.prefix, item.records ?? []);
+  }
+  return result;
+}
+
 interface BucketRefreshStats { changed: number; unchanged: number; }
+
+interface BucketRefreshContext {
+  mode: HistoryWriteMode;
+  existingHash: Map<string, string | null> | null;
+  pendingLocal: Record<string, string>;
+  pendingHash: Record<string, string>;
+  stats: BucketRefreshStats;
+}
 
 // Live fetch for exactly ONE bucket — used only by the prefetch job below,
 // never at search time. checkSponsor must never make a live network call.
-// Compares against what's already cached and only stashes the RAW TEXT into
-// `pendingWrites` (for a single bulk persist at the end of the batch) when the
-// content actually differs. A 404 is an empty bucket, not a failure.
+// A 404 is an empty bucket, not a failure.
 async function fetchAndCacheHistoryBucket(
   prefix: string,
-  pendingWrites: Record<string, string>,
-  stats: BucketRefreshStats
+  ctx: BucketRefreshContext
 ): Promise<boolean> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15_000);
@@ -951,16 +1133,28 @@ async function fetchAndCacheHistoryBucket(
       text = await resp.text();
     }
 
-    const cacheKey = `history-bucket:${prefix}`;
-    const previous = await cache.get(cacheKey);
-    if (previous === text) {
-      stats.unchanged++;
-      return true;
-    }
-
     historyBucketCache.set(prefix, parseHistoryText(text));
-    pendingWrites[cacheKey] = text;
-    stats.changed++;
+
+    if (ctx.mode.kind === 'hash') {
+      const previous = ctx.existingHash?.get(prefix) ?? null;
+      if (previous === text) {
+        ctx.stats.unchanged++;
+      } else {
+        ctx.pendingHash[prefix] = text;
+        ctx.stats.changed++;
+      }
+    } else if (ctx.mode.kind === 'local') {
+      const cacheKey = `history-bucket:${prefix}`;
+      const previous = await cache.get(cacheKey);
+      if (previous === text) {
+        ctx.stats.unchanged++;
+      } else {
+        ctx.pendingLocal[cacheKey] = text;
+        ctx.stats.changed++;
+      }
+    } else {
+      ctx.stats.changed++;
+    }
     return true;
   } catch {
     return false;
@@ -974,15 +1168,14 @@ async function fetchAndCacheHistoryBucket(
 async function fetchBucketBatch(
   prefixes: string[],
   concurrency: number,
-  pendingWrites: Record<string, string>,
-  stats: BucketRefreshStats
+  ctx: BucketRefreshContext
 ): Promise<string[]> {
   const failed: string[] = [];
   let idx = 0;
   async function worker() {
     while (idx < prefixes.length) {
       const prefix = prefixes[idx++];
-      const ok = await fetchAndCacheHistoryBucket(prefix, pendingWrites, stats);
+      const ok = await fetchAndCacheHistoryBucket(prefix, ctx);
       if (!ok) failed.push(prefix);
     }
   }
@@ -990,36 +1183,63 @@ async function fetchBucketBatch(
   return failed;
 }
 
+async function writeHistoryPrimedMarker(): Promise<void> {
+  const setStrict = (cache as any).setStrict;
+  if (typeof setStrict === 'function') {
+    await setStrict(HISTORY_PRIMED_MARKER, Date.now());
+  } else {
+    await cache.set(HISTORY_PRIMED_MARKER, Date.now());
+  }
+}
+
 // Downloads the ENTIRE historical ledger (all 36x36 letter/digit buckets) and
 // reconciles it against our cache. This is the only place that talks to the
 // third-party tracker; after this runs, checkSponsor only ever reads what's
-// already been fetched, so a user search never waits on a live call. Only
-// buckets whose content actually changed get written back (most nights that's
-// a small fraction of them), batched into one cache.setMany() call rather
-// than one write per bucket, which would otherwise rewrite the whole
-// accumulated disk file on every call. A handful of buckets reliably time out
-// under load on the first pass (this is someone's small side project, not a
-// CDN built for bulk scraping), so failures get a couple of gentler,
-// lower-concurrency retries before giving up.
+// already been fetched, so a user search never waits on a live call. With
+// Redis, changed buckets go into the compressed `history-gz:v1` hash in HSET
+// requests of at most 4 MB; without Redis they stay on today's disk cache keys.
+// The primed marker is written only after every write succeeds.
 async function refreshAllHistoryBucketsInternal(): Promise<{ missing: number; total: number }> {
   const prefixes = allHistoryPrefixes();
+  const mode = historyWriteMode();
+  const ctx: BucketRefreshContext = {
+    mode,
+    existingHash: null,
+    pendingLocal: {},
+    pendingHash: {},
+    stats: { changed: 0, unchanged: 0 },
+  };
+
+  if (mode.kind === 'hash') {
+    ctx.existingHash = await readHistoryHashFields(mode.client, prefixes);
+  }
 
   console.log(`[SponsorHistory] Checking historical ledger (${prefixes.length} buckets)...`);
-  const pendingWrites: Record<string, string> = {};
-  const stats: BucketRefreshStats = { changed: 0, unchanged: 0 };
-  let toRetry = await fetchBucketBatch(prefixes, 6, pendingWrites, stats);
+  let toRetry = await fetchBucketBatch(prefixes, 6, ctx);
 
   for (let attempt = 1; attempt <= 2 && toRetry.length > 0; attempt++) {
     console.log(`[SponsorHistory] Retry pass ${attempt}: ${toRetry.length} buckets`);
-    toRetry = await fetchBucketBatch(toRetry, 3, pendingWrites, stats);
+    toRetry = await fetchBucketBatch(toRetry, 3, ctx);
   }
 
   if (toRetry.length > 0) {
     console.warn(`[SponsorHistory] ${toRetry.length} buckets still missing after retries: ${toRetry.join(', ')}`);
   }
 
-  console.log(`[SponsorHistory] ${stats.changed} buckets changed, ${stats.unchanged} unchanged — writing only the changed ones`);
-  await cache.setMany({ ...pendingWrites, [HISTORY_PRIMED_MARKER]: Date.now() });
+  console.log(`[SponsorHistory] ${ctx.stats.changed} buckets changed, ${ctx.stats.unchanged} unchanged`);
+  if (mode.kind === 'hash') {
+    const fields: Record<string, string> = {};
+    for (const [prefix, text] of Object.entries(ctx.pendingHash)) {
+      fields[prefix] = gzipTextToBase64(text);
+    }
+    if (Object.keys(fields).length > 0) {
+      await hsetBatched(mode.client, HISTORY_HASH_KEY, fields);
+    }
+    await writeHistoryPrimedMarker();
+  } else if (mode.kind === 'local') {
+    await cache.setMany({ ...ctx.pendingLocal, [HISTORY_PRIMED_MARKER]: Date.now() });
+  }
+  // Preview mode writes no history buckets and no primed marker.
   console.log('[SponsorHistory] Historical ledger reconciled');
   await rebuildRevokedRegisterIndex();
   return { missing: toRetry.length, total: prefixes.length };
@@ -1054,29 +1274,14 @@ async function primeHistoryBucketsIfStale(): Promise<void> {
   await refreshAllHistoryBuckets();
 }
 
-// Search-time read: cache only, never a live fetch. If the ledger hasn't been
-// primed yet for this bucket, this simply returns no data — checkSponsor
-// treats that the same as "not found" rather than blocking on a network call.
-async function fetchHistoryBucket(prefix: string): Promise<ExternalHistoryRecord[]> {
-  if (historyBucketCache.has(prefix)) return historyBucketCache.get(prefix)!;
-  const cached = await cache.get(`history-bucket:${prefix}`);
-  if (typeof cached === 'string') {
-    const records = parseHistoryText(cached);
-    historyBucketCache.set(prefix, records);
-    return records;
-  }
-  return [];
-}
-
-// Reads many buckets from cache in parallel batches rather than one await at a
-// time, so rebuilding the revoked index and scanning for movements stay fast.
+// Reads many buckets from cache in batched HMGET calls rather than one await
+// at a time, so rebuilding the revoked index and scanning for movements stay fast.
 async function readHistoryRecordsForPrefixes(prefixes: string[]): Promise<ExternalHistoryRecord[]> {
+  const map = await fetchHistoryBuckets(prefixes);
   const all: ExternalHistoryRecord[] = [];
-  for (let i = 0; i < prefixes.length; i += HISTORY_READ_BATCH_SIZE) {
-    const chunk = prefixes.slice(i, i + HISTORY_READ_BATCH_SIZE);
-    const lists = await Promise.all(chunk.map(prefix => fetchHistoryBucket(prefix)));
-    for (const records of lists) {
-      for (const r of records) if (isValidHistoryRecord(r)) all.push(r);
+  for (const prefix of prefixes) {
+    for (const r of map.get(prefix) ?? []) {
+      if (isValidHistoryRecord(r)) all.push(r);
     }
   }
   return all;
@@ -1084,6 +1289,21 @@ async function readHistoryRecordsForPrefixes(prefixes: string[]): Promise<Extern
 
 async function readAllHistoryRecords(): Promise<ExternalHistoryRecord[]> {
   return readHistoryRecordsForPrefixes(allHistoryPrefixes());
+}
+
+export async function readAllHistoryEntriesWithPrefix(): Promise<{
+  prefix: string;
+  record: ExternalHistoryRecord;
+}[]> {
+  const prefixes = allHistoryPrefixes();
+  const map = await fetchHistoryBuckets(prefixes);
+  const out: { prefix: string; record: ExternalHistoryRecord }[] = [];
+  for (const prefix of prefixes) {
+    for (const r of map.get(prefix) ?? []) {
+      if (isValidHistoryRecord(r)) out.push({ prefix, record: r });
+    }
+  }
+  return out;
 }
 
 function extractRatingFromTiers(tiers: string[]): string {
@@ -1227,11 +1447,14 @@ async function findCompanyRecords(companyName: string): Promise<ExternalHistoryR
   if (!q.base) return [];
   const prefixes = historyBucketKeysForName(companyName);
   if (prefixes.length === 0) return [];
-  const lists = await Promise.all(prefixes.map(prefix => fetchHistoryBucket(prefix)));
-  const records = lists.flat();
+  const buckets = await fetchHistoryBuckets(prefixes);
+  const records: ExternalHistoryRecord[] = [];
+  for (const prefix of prefixes) {
+    for (const r of buckets.get(prefix) ?? []) if (isValidHistoryRecord(r)) records.push(r);
+  }
   if (records.length === 0) return [];
   const sorted = records
-    .filter(r => isValidHistoryRecord(r) && matchesLegalQuery(q, legalName(r.data.company)))
+    .filter(r => matchesLegalQuery(q, legalName(r.data.company)))
     .sort((a, b) => dateMs(a) - dateMs(b));
   return stripSpuriousRemovals(sorted);
 }
@@ -1376,6 +1599,18 @@ async function computeRecentSponsorMovements(): Promise<SponsorMovements> {
   };
 }
 
+export function getLoadedRegisterEntries(): readonly RegisterEntry[] {
+  return workerRegister;
+}
+
+export function getLoadedRevokedEntries(): readonly RegisterEntry[] {
+  return revokedRegister;
+}
+
+export async function computeSponsorMovementsForPublish(): Promise<SponsorMovements> {
+  return computeRecentSponsorMovements();
+}
+
 function buildHistoryFromRecords(records: ExternalHistoryRecord[]): { date: string; status: string; details: string }[] {
   const history = records
     .filter(r => r.type === 'added' || r.type === 'removed')
@@ -1401,8 +1636,11 @@ function buildHistoryFromRecords(records: ExternalHistoryRecord[]): { date: stri
 // sponsors" list, so this is the only source of truth for why a company
 // disappeared. Returns null if it's not in the ledger either, or if the
 // ledger disagrees with the company being absent from our current register.
-async function findExternalHistory(companyName: string): Promise<SponsorCheckResult | null> {
-  const matches = await findCompanyRecords(companyName);
+async function findExternalHistory(
+  companyName: string,
+  lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>
+): Promise<SponsorCheckResult | null> {
+  const matches = await lookupRecords(companyName);
   if (matches.length === 0) return null;
 
   const latest = matches[matches.length - 1];
@@ -1468,15 +1706,159 @@ function simplifyConversationalQuery(input: string): string | null {
   return s;
 }
 
+function shardToRegisterPool(shard: sponsorStore.StoreShard): RegisterEntry[] {
+  return shard.rows.map(row => ({
+    name: row.name,
+    town: row.town,
+    typeRating: row.typeRating,
+    route: row.route,
+  }));
+}
+
+async function findCompanyRecordsFromStore(companyName: string): Promise<ExternalHistoryRecord[]> {
+  const q = legalName(companyName);
+  if (!q.base) return [];
+  const prefixes = historyBucketKeysForName(companyName);
+  if (prefixes.length === 0) return [];
+  const shard = await sponsorStore.readShardForBase(q.base);
+  const records: ExternalHistoryRecord[] = [];
+  for (const prefix of prefixes) {
+    for (const r of shard.ledger) {
+      if (r.prefix !== prefix) continue;
+      records.push({
+        date: r.date,
+        type: r.type as ExternalHistoryRecord['type'],
+        data: { company: r.company, city: r.city, tiers: r.tiers },
+      });
+    }
+  }
+  if (records.length === 0) return [];
+  const sorted = records
+    .filter(r => isValidHistoryRecord(r) && matchesLegalQuery(q, legalName(r.data.company)))
+    .sort((a, b) => dateMs(a) - dateMs(b));
+  return stripSpuriousRemovals(sorted);
+}
+
+// Every candidate tier only ever needs the names fields for the first
+// characters of the query's canonicalName words:
+// - collectSubstringMatches: containsAsWords(en, qNorm) means every query word
+//   starts a word in en, and containsAsWords(qNorm, en) means en's words are
+//   whole query words, so en's first word starts with a query word's first
+//   character.
+// - collectWordOverlapMatches: every query word starts a word in en; a single
+//   word match is en.startsWith(word), also a word start.
+// - collectFuzzyWordMatches: only single-word queries, and a match needs a word
+//   of en starting with the query word's first character.
+// - collectFuzzyMatches: skips any entry whose first canonical character
+//   differs from the query's first character.
+// So each possible match is in at least one fetched field; sorting by original
+// register or revoked index restores the exact pool order the tiers expect.
+async function searchRegisterCandidatesFromStore(
+  name: string,
+  limit: number = 5
+): Promise<SponsorCandidate[]> {
+  const qNorm = canonicalName(name);
+  const chars: string[] = [];
+  for (const word of qNorm.split(/\s+/)) {
+    if (word) chars.push(word[0]);
+  }
+  const fields = await sponsorStore.readNamesForChars(chars);
+  const activePool: RegisterEntry[] = fields.active.map(entry => ({
+    name: entry.name,
+    town: entry.town,
+    typeRating: '',
+    route: entry.route,
+  }));
+  const removedPool: RegisterEntry[] = fields.removed.map(entry => ({
+    name: entry.name,
+    town: entry.town,
+    typeRating: '',
+    route: entry.route,
+  }));
+  return searchRegisterCandidates(activePool, removedPool, name, limit);
+}
+
+async function checkSponsorOnceFromStore(companyName: string, town: string = ''): Promise<SponsorCheckResult> {
+  const place = town.trim().toLowerCase();
+  const queryShard = await sponsorStore.readShardForBase(legalName(companyName).base);
+  const queryPool = shardToRegisterPool(queryShard);
+
+  // 1. Exact register match: raw name first, then legalName base/form.
+  const exact = searchRegisterExact(queryPool, companyName, place);
+  if (exact?.kind === 'licensed') {
+    return buildLicensedResult(exact.entries, findCompanyRecordsFromStore);
+  }
+  if (exact?.kind === 'ambiguous') {
+    const candidates = exact.entries.map(e => toCandidate(e, 'Licensed'));
+    return notFoundResult(
+      companyName,
+      exact.note || 'We are not sure which company is meant. Choose the company you intended from the matches below.',
+      candidates
+    );
+  }
+  if (exact?.kind === 'trade') {
+    const tradeCandidates = exact.entries.slice(0, 5).map(e => toCandidate(e, 'Licensed'));
+    const otherCandidates = await searchRegisterCandidatesFromStore(companyName, 5);
+    return notFoundResult(
+      companyName,
+      'This matches a trading name rather than the registered company name. Choose the company you intended from the matches below.',
+      mergeCandidateLists(tradeCandidates, otherCandidates)
+    );
+  }
+
+  // 2. No exact match in the current register, so check the historical ledger.
+  const externalHistory = await findExternalHistory(companyName, findCompanyRecordsFromStore);
+  if (externalHistory) return externalHistory;
+
+  // 3. Not found anywhere in our data, so suggest similarly-named entries.
+  const candidateEntries = await searchRegisterCandidatesFromStore(companyName, 5);
+  return notFoundResult(
+    companyName,
+    "We couldn't find this company in our records. It may never have held a UK sponsor licence, the name might be spelled differently, or it isn't in our data yet.",
+    candidateEntries
+  );
+}
+
 export async function checkSponsor(companyName: string, town?: string): Promise<SponsorCheckResult> {
+  const place = typeof town === 'string' ? town.trim() : '';
+  let pointer: sponsorStore.SponsorStorePointer | null;
+  try {
+    pointer = await sponsorStore.getSponsorStorePointer();
+  } catch (err) {
+    if (sponsorStore.isSponsorStoreError(err)) {
+      console.error('[SponsorStore] Pointer read failed:', err);
+      throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
+    }
+    throw err;
+  }
+
+  if (pointer) {
+    try {
+      const result = await checkSponsorOnceFromStore(companyName, place);
+      if (result.status !== 'Not Found') return result;
+      const queryShard = await sponsorStore.readShardForBase(legalName(companyName).base);
+      if (searchRegisterExact(shardToRegisterPool(queryShard), companyName, place)) return result;
+      const simplified = simplifyConversationalQuery(companyName);
+      if (!simplified) return result;
+      const retry = await checkSponsorOnceFromStore(simplified, place);
+      const retryFoundSomething = retry.status !== 'Not Found' || (retry.candidates && retry.candidates.length > 0);
+      return retryFoundSomething ? retry : result;
+    } catch (err) {
+      if (sponsorStore.isSponsorStoreError(err)) {
+        console.error('[SponsorStore] Read failed:', err);
+        throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
+      }
+      throw err;
+    }
+  }
+
   await ensureSponsorDataLoaded();
   if (workerRegister.length === 0) {
     throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
   }
-  const place = typeof town === 'string' ? town.trim() : '';
   const result = await checkSponsorOnce(companyName, place);
   // A "not sure which company" answer stands: stripping "the" must not turn it into a yes.
-  if (result.status !== 'Not Found' || searchRegisterExact(companyName, place)) return result;
+  if (result.status !== 'Not Found' || searchRegisterExact(workerRegister, companyName, place)) return result;
 
   // Raw query found nothing — a naive/conversational phrasing ("is tesco a
   // real company") often confuses the fuzzy matcher, since filler words like
@@ -1533,9 +1915,9 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   if (cached && cache.ageMs(cacheKey) < SPONSOR_CACHE_TTL_MS) return cached;
 
   // 1. Exact register match: raw name first, then legalName base/form.
-  const exact = searchRegisterExact(companyName, place);
+  const exact = searchRegisterExact(workerRegister, companyName, place);
   if (exact?.kind === 'licensed') {
-    const result = await buildLicensedResult(exact.entries);
+    const result = await buildLicensedResult(exact.entries, findCompanyRecords);
     await cache.set(cacheKey, result);
     return result;
   }
@@ -1551,7 +1933,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   }
   if (exact?.kind === 'trade') {
     const tradeCandidates = exact.entries.slice(0, 5).map(e => toCandidate(e, 'Licensed'));
-    const otherCandidates = searchRegisterCandidates(companyName, 5);
+    const otherCandidates = searchRegisterCandidates(workerRegister, revokedRegister, companyName, 5);
     const result = notFoundResult(
       companyName,
       'This matches a trading name rather than the registered company name. Choose the company you intended from the matches below.',
@@ -1564,7 +1946,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   // 2. No exact match in the current register — check our own pre-fetched
   // historical ledger for a confirmed removal. Everything from here on reads
   // only from our own data; nothing in checkSponsor ever makes a live call.
-  const externalHistory = await findExternalHistory(companyName);
+  const externalHistory = await findExternalHistory(companyName, findCompanyRecords);
   if (externalHistory) {
     await cache.set(cacheKey, externalHistory);
     return externalHistory;
@@ -1573,7 +1955,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   // 3. Not found anywhere in our data — a plain, friendly message, with
   // similarly-named suggestions (from either the current register or the
   // revoked index) since we genuinely don't have a confirmed identity match.
-  const candidateEntries = searchRegisterCandidates(companyName, 5);
+  const candidateEntries = searchRegisterCandidates(workerRegister, revokedRegister, companyName, 5);
   const result = notFoundResult(
     companyName,
     "We couldn't find this company in our records. It may never have held a UK sponsor licence, the name might be spelled differently, or it isn't in our data yet.",
@@ -1628,10 +2010,12 @@ export function ensureSponsorDataLoaded(): Promise<void> {
 export function initCache(): void {
   cache.load();
 
-  // The sponsor register and historical ledger are what checkSponsor reads —
-  // load them regardless of whether an AI key is configured, since neither
-  // needs one.
-  ensureSponsorDataLoaded().catch(err => console.error('[Register] Background load failed:', err));
+  if (!process.env.VERCEL) {
+    // The sponsor register and historical ledger are what checkSponsor reads.
+    // Load them regardless of whether an AI key is configured, since neither
+    // needs one. Vercel instances read the prepared sponsor store instead.
+    ensureSponsorDataLoaded().catch(err => console.error('[Register] Background load failed:', err));
+  }
 
   if (!process.env.KV_REST_API_URL) {
     // On Vercel, the midnight cron job + Redis handle cache refresh; skip warm-up to avoid extra API calls.
@@ -1649,6 +2033,9 @@ export function initCache(): void {
   } else {
     console.log('[Cache] KV_REST_API_URL detected — skipping warm-up (cron handles refresh)');
   }
+
+  // Vercel runs the cron endpoint instead of an in-process midnight timer.
+  if (process.env.VERCEL) return;
 
   // Schedule first run at local midnight, then every 24h
   const msToMidnight = msUntilNextMidnight();

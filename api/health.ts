@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import * as cache from '../services/cache.js';
 
 const LAST_SUCCESS_KEY = 'health:last-success:v1';
-const REQUIRED_STEPS = ['refreshPetitions', 'refreshSponsorRegister', 'refreshAllHistoryBuckets'];
+const REQUIRED_STEPS = ['refreshPetitions', 'refreshSponsorRegister', 'refreshAllHistoryBuckets', 'publishSponsorStore'];
 const STALE_AFTER_MS = 48 * 60 * 60 * 1000;
 
 function toLastSuccess(raw: unknown): Record<string, string> {

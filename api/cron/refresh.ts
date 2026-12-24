@@ -1,8 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { timingSafeEqual } from 'crypto';
-import { refreshPetitions, refreshSponsorRegister, refreshAllHistoryBuckets } from '../../services/aiService.js';
+import { refreshPetitions, refreshSponsorRegister, refreshAllHistoryBuckets, getSponsorDataStamp } from '../../services/aiService.js';
 import { runNews } from '../../services/news/run.js';
 import * as cache from '../../services/cache.js';
+import { publishSponsorStore, warmSite } from '../../services/publishSponsors.js';
 
 const LAST_SUCCESS_KEY = 'health:last-success:v1';
 
@@ -20,6 +21,14 @@ function isAuthorized(header: string | undefined, secret: string | undefined): b
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+function isPreparedToday(builtAt: string): boolean {
+  const parsed = Date.parse(builtAt);
+  if (!Number.isFinite(parsed)) return false;
+  const now = new Date();
+  const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return parsed >= dayStart;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const startedAt = new Date();
   if (!isAuthorized(req.headers['authorization'], process.env.CRON_SECRET)) {
@@ -29,7 +38,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const failed: string[] = [];
   const successes: Record<string, string> = {};
   const step = req.query && req.query.step ? String(req.query.step) : '';
-  const onlyNews = step === 'news';
 
   async function recordSuccesses(updates: Record<string, string>): Promise<void> {
     if (Object.keys(updates).length === 0) return;
@@ -48,13 +56,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  if (!onlyNews) {
+  async function runSponsorSteps(): Promise<void> {
     const coreTasks: [string, () => Promise<unknown>][] = [
-      ['refreshPetitions', refreshPetitions],
       ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
       ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
     ];
     const coreResults = await Promise.allSettled(coreTasks.map(([, refresh]) => refresh()));
+    let registerOk = false;
+    let historyOk = false;
     const coreSuccesses: Record<string, string> = {};
     coreResults.forEach((result, i) => {
       const name = coreTasks[i][0];
@@ -64,8 +73,82 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
       coreSuccesses[name] = new Date().toISOString();
+      if (name === 'refreshSponsorRegister') registerOk = true;
+      if (name === 'refreshAllHistoryBuckets') historyOk = true;
     });
+
+    if (registerOk && historyOk) {
+      try {
+        await publishSponsorStore();
+        coreSuccesses.publishSponsorStore = new Date().toISOString();
+      } catch (err) {
+        failed.push('publishSponsorStore');
+        console.error('[Cron] publishSponsorStore failed:', err);
+      }
+    } else {
+      failed.push('publishSponsorStore');
+    }
+
     await recordSuccesses(coreSuccesses);
+    await warmSite();
+  }
+
+  if (step === 'sponsors') {
+    let skip = false;
+    try {
+      const stamp = await getSponsorDataStamp();
+      if (stamp && isPreparedToday(stamp)) skip = true;
+    } catch (err) {
+      console.error('[Cron] Sponsor store stamp read failed:', err);
+    }
+    if (skip) {
+      return res.json({ ok: true, skipped: 'already prepared today' });
+    }
+    await runSponsorSteps();
+    if (failed.length > 0) {
+      return res.status(500).json({ ok: false, failed });
+    }
+    return res.json({ ok: true, ts: new Date().toISOString() });
+  }
+
+  const onlyNews = step === 'news';
+
+  if (!onlyNews) {
+    const coreTasks: [string, () => Promise<unknown>][] = [
+      ['refreshPetitions', refreshPetitions],
+      ['refreshSponsorRegister', () => refreshSponsorRegister({ strict: true })],
+      ['refreshAllHistoryBuckets', () => refreshAllHistoryBuckets({ strict: true })],
+    ];
+    const coreResults = await Promise.allSettled(coreTasks.map(([, refresh]) => refresh()));
+    let registerOk = false;
+    let historyOk = false;
+    const coreSuccesses: Record<string, string> = {};
+    coreResults.forEach((result, i) => {
+      const name = coreTasks[i][0];
+      if (result.status === 'rejected') {
+        failed.push(name);
+        console.error(`[Cron] ${name} failed:`, result.reason);
+        return;
+      }
+      coreSuccesses[name] = new Date().toISOString();
+      if (name === 'refreshSponsorRegister') registerOk = true;
+      if (name === 'refreshAllHistoryBuckets') historyOk = true;
+    });
+
+    if (registerOk && historyOk) {
+      try {
+        await publishSponsorStore();
+        coreSuccesses.publishSponsorStore = new Date().toISOString();
+      } catch (err) {
+        failed.push('publishSponsorStore');
+        console.error('[Cron] publishSponsorStore failed:', err);
+      }
+    } else {
+      failed.push('publishSponsorStore');
+    }
+
+    await recordSuccesses(coreSuccesses);
+    await warmSite();
   }
 
   const newsSuccesses: Record<string, string> = {};

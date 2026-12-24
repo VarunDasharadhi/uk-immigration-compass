@@ -1,10 +1,12 @@
 const mockCheckSponsor = jest.fn();
 const mockEnsureLoaded = jest.fn();
+const mockGetSponsorDataStamp = jest.fn();
 
 jest.mock('../services/aiService.js', () => ({
   checkSponsor: (...args: any[]) => mockCheckSponsor(...args),
   ensureSponsorDataLoaded: (...args: any[]) => mockEnsureLoaded(...args),
   SPONSOR_REGISTER_UNAVAILABLE_MESSAGE: 'unavailable',
+  getSponsorDataStamp: (...args: any[]) => mockGetSponsorDataStamp(...args),
 }));
 
 const mockCheckRateLimit = jest.fn();
@@ -26,6 +28,7 @@ describe('/api/sponsor-status town handling', () => {
     mockCheckSponsor.mockReset();
     mockEnsureLoaded.mockReset();
     mockEnsureLoaded.mockResolvedValue(undefined);
+    mockGetSponsorDataStamp.mockReset().mockResolvedValue(null);
     mockCheckRateLimit.mockReset();
     mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 10 });
   });

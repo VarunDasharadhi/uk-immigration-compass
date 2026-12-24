@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SponsorDirectory, clearSponsorDirectoryCache } from './SponsorDirectory';
 import { apiClient } from '../services/apiClient';
+import { cacheSet } from '../utils/cache';
 
 jest.mock('../services/apiClient', () => ({
   apiClient: {
@@ -125,5 +126,57 @@ describe('SponsorDirectory', () => {
     expect(await screen.findByText('Third Company Ltd')).toBeInTheDocument();
     // Previously loaded items stay on screen — Load more appends, not replaces.
     expect(screen.getByText('Tesco Stores Ltd')).toBeInTheDocument();
+  });
+});
+
+
+describe('SponsorDirectory cached age', () => {
+  beforeEach(() => {
+    clearSponsorDirectoryCache();
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('shows a cached view older than 10 minutes at once, then refetches and replaces it', async () => {
+    const OLD = {
+      ...SAMPLE_RESPONSE,
+      total: 1,
+      items: [{ name: 'Old Cached Ltd', town: 'Leeds', routes: ['Skilled Worker'], rating: 'Grade A', industry: 'J', industryLabel: 'Information & Communication' }],
+    };
+    const NEW = {
+      ...SAMPLE_RESPONSE,
+      total: 1,
+      items: [{ name: 'Fresh Sponsor Ltd', town: 'Hull', routes: ['Student'], rating: 'Grade B', industry: 'unknown', industryLabel: 'Other / Unknown' }],
+    };
+    let now = 1_800_000_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    cacheSet('dir:all:all:', OLD);
+    now += 11 * 60 * 1000;
+    let resolveFetch: (value: any) => void = () => {};
+    mockFetchSponsorDirectory.mockImplementation(
+      () => new Promise(resolve => { resolveFetch = resolve; })
+    );
+    render(<SponsorDirectory onSelectCompany={jest.fn()} />);
+    expect(screen.getByText('Old Cached Ltd')).toBeInTheDocument();
+    expect(mockFetchSponsorDirectory).toHaveBeenCalledTimes(1);
+    resolveFetch(NEW);
+    expect(await screen.findByText('Fresh Sponsor Ltd')).toBeInTheDocument();
+    expect(screen.queryByText('Old Cached Ltd')).not.toBeInTheDocument();
+    nowSpy.mockRestore();
+  });
+
+  it('uses a cached view younger than 10 minutes without refetching', async () => {
+    let now = 1_800_000_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    cacheSet('dir:all:all:', SAMPLE_RESPONSE);
+    now += 5 * 60 * 1000;
+    render(<SponsorDirectory onSelectCompany={jest.fn()} />);
+    expect(screen.getByText('Tesco Stores Ltd')).toBeInTheDocument();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(mockFetchSponsorDirectory).not.toHaveBeenCalled();
+    nowSpy.mockRestore();
   });
 });

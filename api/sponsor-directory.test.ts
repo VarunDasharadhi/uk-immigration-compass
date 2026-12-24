@@ -1,12 +1,12 @@
-const mockEnsureSponsorDataLoaded = jest.fn();
+const mockGetSponsorDataStamp = jest.fn();
 jest.mock('../services/aiService.js', () => ({
-  ensureSponsorDataLoaded: (...args: any[]) => mockEnsureSponsorDataLoaded(...args),
+  getSponsorDataStamp: (...args: any[]) => mockGetSponsorDataStamp(...args),
 }));
 
 const mockQueryDirectory = jest.fn();
 const mockIsValidIndustryId = jest.fn();
 jest.mock('../services/sponsorDirectory.js', () => ({
-  queryDirectory: (...args: any[]) => mockQueryDirectory(...args),
+  queryDirectoryFromStore: (...args: any[]) => mockQueryDirectory(...args),
   isValidIndustryId: (...args: any[]) => mockIsValidIndustryId(...args),
 }));
 
@@ -28,8 +28,8 @@ const SAMPLE_RESPONSE = { total: 0, page: 1, pageSize: 24, items: [], industries
 
 describe('/api/sponsor-directory', () => {
   beforeEach(() => {
-    mockEnsureSponsorDataLoaded.mockReset().mockResolvedValue(undefined);
-    mockQueryDirectory.mockReset().mockReturnValue(SAMPLE_RESPONSE);
+    mockGetSponsorDataStamp.mockReset().mockResolvedValue(null);
+    mockQueryDirectory.mockReset().mockResolvedValue(SAMPLE_RESPONSE);
     mockIsValidIndustryId.mockReset().mockReturnValue(true);
     mockCheckRateLimit.mockReset().mockResolvedValue({ allowed: true, remaining: 10 });
   });
@@ -110,14 +110,13 @@ describe('/api/sponsor-directory', () => {
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
-  it('awaits ensureSponsorDataLoaded, queries the directory, and sets the cache header on success', async () => {
+  it('queries the directory from the store and sets the cache header on success', async () => {
     const { default: handler } = await import('./sponsor-directory.js');
     const req: any = { query: { industry: 'J', route: 'Skilled Worker', q: 'tesco', page: '2', pageSize: '10' } };
     const res = mockRes();
 
     await handler(req, res);
 
-    expect(mockEnsureSponsorDataLoaded).toHaveBeenCalled();
     expect(mockQueryDirectory).toHaveBeenCalledWith({ industry: 'J', route: 'Skilled Worker', q: 'tesco', page: 2, pageSize: 10 });
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', expect.stringContaining('s-maxage'));
     expect(res.status).toHaveBeenCalledWith(200);
@@ -134,8 +133,8 @@ describe('/api/sponsor-directory', () => {
     expect(mockQueryDirectory).toHaveBeenCalledWith({ industry: 'all', route: 'all', q: '', page: 1, pageSize: 24 });
   });
 
-  it('returns 500 instead of throwing when queryDirectory itself throws', async () => {
-    mockQueryDirectory.mockImplementation(() => { throw new Error('boom'); });
+  it('returns 500 instead of throwing when queryDirectoryFromStore itself throws', async () => {
+    mockQueryDirectory.mockRejectedValue(new Error('boom'));
     const { default: handler } = await import('./sponsor-directory.js');
     const req: any = { query: {} };
     const res = mockRes();

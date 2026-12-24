@@ -35,6 +35,73 @@ export function getRedisClient(): Redis | null {
   return isPreview ? null : redis;
 }
 
+// Raw clients for the sponsor store (values are gzip+base64 strings and must
+// never be auto-deserialised). One lazy client per read/write mode.
+const SPONSOR_CLIENTS: Partial<Record<'read' | 'write', { client: Redis; prefix: string }>> = {};
+
+export function getSponsorStoreClient(
+  mode: 'read' | 'write'
+): { client: Redis; prefix: string } | null {
+  const url = process.env.KV_REST_API_URL;
+  const preview = process.env.VERCEL_ENV === 'preview';
+
+  let token: string | undefined;
+  let prefix = '';
+  if (preview) {
+    if (mode === 'read') {
+      token = process.env.KV_REST_API_READ_ONLY_TOKEN;
+    } else if (process.env.FILL_PREVIEW_STORE === '1') {
+      token = process.env.KV_REST_API_TOKEN;
+    }
+    prefix = 'preview:';
+  } else {
+    token = process.env.KV_REST_API_TOKEN;
+  }
+
+  if (!url || !token) return null;
+  const existing = SPONSOR_CLIENTS[mode];
+  if (existing) return existing;
+
+  const created = {
+    client: new Redis({
+      url,
+      token,
+      automaticDeserialization: false,
+      responseEncoding: false,
+    }),
+    prefix,
+  };
+  SPONSOR_CLIENTS[mode] = created;
+  return created;
+}
+
+function serialisedSize(value: string): number {
+  return Buffer.byteLength(value, 'utf8');
+}
+
+// Upstash rejects a request over 10 MB, so keep each pipeline at most 4 MB of
+// serialised values and run the batches one after another.
+const SET_MANY_BATCH_BYTES = 4 * 1024 * 1024;
+function splitSetManyEntries(
+  entries: [string, string][]
+): [string, string][][] {
+  const batches: [string, string][][] = [];
+  let current: [string, string][] = [];
+  let currentBytes = 0;
+  for (const entry of entries) {
+    const bytes = serialisedSize(entry[1]);
+    if (current.length > 0 && currentBytes + bytes > SET_MANY_BATCH_BYTES) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(entry);
+    currentBytes += bytes;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
 interface CacheEntry {
   data: any;
   savedAt: number;
@@ -151,11 +218,18 @@ export async function setMany(entries: Record<string, any>): Promise<void> {
   if (isPreview) return;
   if (redis) {
     try {
-      const pipeline = redis.pipeline();
-      for (const [key, data] of Object.entries(entries)) {
-        pipeline.set(key, JSON.stringify({ data, savedAt: now }));
+      const serialised: [string, string][] = Object.entries(entries).map(([key, data]) => [
+        key,
+        JSON.stringify({ data, savedAt: now }),
+      ]);
+      const batches = splitSetManyEntries(serialised);
+      for (const batch of batches) {
+        const pipeline = redis.pipeline();
+        for (const [key, value] of batch) {
+          pipeline.set(key, value);
+        }
+        await pipeline.exec();
       }
-      await pipeline.exec();
     } catch (err) {
       console.error('[Cache] Redis setMany failed:', err);
     }

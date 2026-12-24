@@ -66,6 +66,10 @@
     {
       "path": "/api/cron/refresh?step=news",
       "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/cron/refresh?step=sponsors",
+      "schedule": "0 1 * * *"
     }
   ]
 }

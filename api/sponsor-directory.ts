@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import * as aiService from '../services/aiService.js';
-import { queryDirectory, isValidIndustryId } from '../services/sponsorDirectory.js';
+import { queryDirectoryFromStore, isValidIndustryId } from '../services/sponsorDirectory.js';
+import { sponsorCacheControl } from '../services/edgeCache.js';
 import { checkRateLimit, clientKey } from '../services/rateLimit.js';
 
 export const config = { maxDuration: 60 };
@@ -42,13 +43,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    await aiService.ensureSponsorDataLoaded();
-    const data = queryDirectory({ industry, route, q, page, pageSize });
-    // Was s-maxage=3600, so the edge entry expired every hour and the first
-    // visitor after each expiry paid the full register load (~10s). The
-    // register only changes when the nightly refresh runs, so a day-long
-    // edge cache loses nothing.
-    res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate=604800');
+    const data = await queryDirectoryFromStore({ industry, route, q, page, pageSize });
+    const builtAt = typeof aiService.getSponsorDataStamp === 'function'
+      ? await aiService.getSponsorDataStamp()
+      : null;
+    // The store is prepared nightly. Cache only to the next UTC midnight so a
+    // fresh publish is picked up promptly; cached answers never outlive the day.
+    res.setHeader('Cache-Control', sponsorCacheControl(builtAt));
     res.status(200).json(data);
   } catch (err) {
     console.error('[/api/sponsor-directory]', err);
