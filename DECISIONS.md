@@ -41,3 +41,4 @@ saying so rather than editing the old one.
 
 - 2026-12-24: The Legal Jargon Buster is back, reversing the 23 December switch-off. Why: the owner wants it kept; it now goes only to Claude with the site's own key, blanks personal references first, explains wording without advice, and has visitor, daily and monthly limits that fail closed.
 - 2026-12-24: Sponsor searches read a copy prepared by the nightly job, and the edge keeps an answer for at most an hour and never past midnight UTC. Why: each new server instance downloaded the whole register and read 79 MB of history before its first answer (12.6 seconds), and a removed company could show as licensed for days.
+- 2026-12-25: The "Road to a Commons Debate" panel is off the Petitions page and no replacement is drawn; the date the signatures were counted moved above the cards. Why: Varun disliked the panel and every redesign, and each card already shows its signatures and progress.

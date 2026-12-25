@@ -65,7 +65,8 @@ narrative. `docs/journal/2026-09-13.md` preserves the earlier checkpoint, and
 - Mature navy palette everywhere (sky/cyan/teal fully retired); light-mode header is white
   with navy logo tile + `#16243d` nav tray; every tab opens a dark PageHero band with themed
   silhouette art (`components/bandArt.tsx`).
-- Petitions: milestone lanes replace Recharts (dropped from bundle); news-style detail modal.
+- Petitions: cards only, with the count date above them (the milestone panel was removed on
+  2026-12-25); Recharts dropped from bundle; news-style detail modal.
   The refresh now follows Parliament pagination and stores the top 100 relevant open petitions
   (74 today) under petitions:v3; the tab reveals twelve at a time behind Show more. Verified
   live in production 2026-09-11.

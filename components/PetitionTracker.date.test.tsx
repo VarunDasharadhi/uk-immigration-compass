@@ -93,7 +93,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-test('test_1_count_date_shows_in_subtitle_from_last_signature_history_entry', async () => {
+test('test_1_count_date_shows_above_the_cards_from_last_signature_history_entry', async () => {
   fetchPetitionsMock.mockResolvedValue(
     sampleResult([
       { date: '2026-12-20', total: 100 },
@@ -102,11 +102,10 @@ test('test_1_count_date_shows_in_subtitle_from_last_signature_history_entry', as
   );
   render(<PetitionTracker />);
 
-  expect(
-    await screen.findByText(
-      "UK Parliament, counted 23 December 2026: every petition's journey, checkpoint by checkpoint"
-    )
-  ).toBeInTheDocument();
+  const line = await screen.findByText(/^UK Parliament data, counted 23 December 2026/);
+  expect(line).toBeInTheDocument();
+  // Phones must see the date too.
+  expect(line.className).not.toMatch(/\bhidden\b/);
   expect(screen.queryByText(/Signature counts as of/)).not.toBeInTheDocument();
   expect(screen.getByText('Parliament Data')).toBeInTheDocument();
 });
@@ -117,25 +116,18 @@ test('test_2_old_counts_change_the_right_hand_line', async () => {
   render(<PetitionTracker />);
 
   expect(
-    await screen.findByText('From UK Parliament data, not updated lately')
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/^UK Parliament, counted .+: every petition's journey, checkpoint by checkpoint$/)
+    await screen.findByText(/^UK Parliament data, counted \d{1,2} \w+ \d{4}, not updated lately$/)
   ).toBeInTheDocument();
 });
 
-test('test_3_no_count_date_uses_plain_subtitle_and_no_old_warning', async () => {
+test('test_3_no_count_date_uses_plain_line_and_no_old_warning', async () => {
   fetchPetitionsMock.mockResolvedValue(sampleResult([]));
   render(<PetitionTracker />);
 
-  expect(
-    await screen.findByText(
-      "UK Parliament: every petition's journey, checkpoint by checkpoint"
-    )
-  ).toBeInTheDocument();
+  expect(await screen.findByText('From UK Parliament data')).toBeInTheDocument();
+  expect(screen.queryByText(/not updated lately/)).not.toBeInTheDocument();
   expect(screen.queryByText(/counted/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Signature counts as of/)).not.toBeInTheDocument();
-  expect(screen.getByText('From UK Parliament data')).toBeInTheDocument();
 });
 
 test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
@@ -155,7 +147,7 @@ test('test_4_no_live_wording_on_news_petitions_or_index', async () => {
 
   const petitions = await renderAppAt('/#/petitions');
   await waitFor(() => {
-    expect(screen.getByText(/every petition's journey/)).toBeInTheDocument();
+    expect(screen.getByText(/^UK Parliament data, counted 23 December 2026/)).toBeInTheDocument();
   });
   expect(petitions.container.textContent || '').not.toMatch(/\blive\b/i);
   expect(document.title).not.toMatch(/\blive\b/i);
@@ -176,11 +168,26 @@ test('test_13_petition_count_label_unknown_fresh_and_old_dates', async () => {
 
   fetchPetitionsMock.mockResolvedValue(sampleResult([{ date: dayString(0), total: 200 }]));
   render(<PetitionTracker />);
-  expect(await screen.findByText('Updated daily from UK Parliament data')).toBeInTheDocument();
+  expect(await screen.findByText(/^UK Parliament data, counted \d{1,2} \w+ \d{4}$/)).toBeInTheDocument();
   cleanup();
 
   fetchPetitionsMock.mockResolvedValue(sampleResult([{ date: dayString(4), total: 200 }]));
   render(<PetitionTracker />);
-  expect(await screen.findByText('From UK Parliament data, not updated lately')).toBeInTheDocument();
+  expect(await screen.findByText(/, not updated lately$/)).toBeInTheDocument();
   cleanup();
+});
+
+test('test_14_the_road_to_a_commons_debate_panel_is_gone', async () => {
+  fetchPetitionsMock.mockResolvedValue({
+    ...sampleResult([{ date: dayString(0), total: 200000 }]),
+    petitions: [{ ...sampleResult([]).petitions[0], signatures: 200000 }],
+  });
+  render(<PetitionTracker />);
+
+  // The title appears once, on its card, and no longer in a panel above.
+  expect(await screen.findAllByText('Visa reform petition')).toHaveLength(1);
+  expect(screen.queryByText(/Road to a Commons Debate/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Wembley/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/checkpoint/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/of the way/)).not.toBeInTheDocument();
 });

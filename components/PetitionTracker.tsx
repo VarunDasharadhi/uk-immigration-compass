@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiClient } from '../services/apiClient';
 import { PetitionItem, PetitionsResult } from '../types';
-import { ScrollText, Milestone, PenTool, AlertCircle } from 'lucide-react';
+import { ScrollText, PenTool, AlertCircle } from 'lucide-react';
 import { PageHero } from './PageHero';
 import { PetitionsArt } from './bandArt';
 import { PetitionDetailModal } from './PetitionDetailModal';
@@ -75,7 +75,6 @@ export const PetitionTracker: React.FC = () => {
   const countDate = parseCountDate(lastSnapshot?.date);
   const countsAreOld = countDate ? isMoreThanTwoDaysOld(countDate.ms) : false;
   const visiblePetitions = petitions.slice(0, visibleCount);
-  const totalSignatures = petitions.reduce((sum, p) => sum + (typeof p.signatures === 'number' ? p.signatures : 0), 0);
 
   const getProgressWidth = (signatures: string | number) => {
     const num = typeof signatures === 'number' ? signatures : parseInt(signatures.replace(/[^0-9]/g, '')) || 0;
@@ -87,18 +86,6 @@ export const PetitionTracker: React.FC = () => {
 
   const formatSignatures = (signatures: string | number) =>
     typeof signatures === 'number' ? signatures.toLocaleString() : signatures;
-
-  // Pictorial "road to a debate" lanes: the five most-signed petitions,
-  // each drawn as a journey along the real petition milestones (10k forces
-  // a government response, 100k gets it considered for a Commons debate).
-  const numericSigs = (p: { signatures: string | number }) =>
-    typeof p.signatures === 'number' ? p.signatures : parseInt(String(p.signatures).replace(/[^0-9]/g, '')) || 0;
-
-  const topPetitions = [...petitions]
-    .sort((a, b) => numericSigs(b) - numericSigs(a))
-    .slice(0, 5);
-
-  const wembleyFill = totalSignatures / 90000;
 
   return (
     <div>
@@ -116,132 +103,6 @@ export const PetitionTracker: React.FC = () => {
       />
       <div className="max-w-[1600px] mx-auto p-4 md:p-8">
 
-      <div className="mb-12">
-        <Reveal>
-        <div className="bg-white dark:bg-slate-900 p-6 md:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm dark:shadow-black/30 relative overflow-hidden">
-          <div className="flex items-start justify-between gap-4 mb-6">
-            <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
-                    <Milestone className="w-5 h-5 text-blue-700 dark:text-blue-400" />
-                </div>
-                <div>
-                    <h3 className="font-bold text-slate-800 dark:text-slate-100">The Road to a Commons Debate</h3>
-                    <p className="text-xs text-slate-400 dark:text-slate-500">{countDate
-                      ? `UK Parliament, counted ${countDate.display}: every petition's journey, checkpoint by checkpoint`
-                      : "UK Parliament: every petition's journey, checkpoint by checkpoint"}</p>
-                </div>
-            </div>
-            <div className="text-right flex-shrink-0">
-                <span className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight block leading-tight">
-                    {totalSignatures >= 1000 ? `${(totalSignatures / 1000).toFixed(1)}k` : totalSignatures}
-                </span>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">signatures</span>
-            </div>
-          </div>
-
-          {totalSignatures >= 90000 && (
-            <p className="text-sm text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 mb-6">
-              That crowd would fill Wembley Stadium {wembleyFill.toFixed(1)} times.
-            </p>
-          )}
-
-          {/* Stage legend */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-8 text-xs">
-            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600 flex-shrink-0" />
-              Opened on the petition site
-            </div>
-            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 flex-shrink-0" />
-              <span><strong className="text-slate-700 dark:text-slate-300">10,000</strong> · government must respond</span>
-            </div>
-            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-blue-600 flex-shrink-0" />
-              <span><strong className="text-slate-700 dark:text-slate-300">100,000</strong> · considered for a debate</span>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="space-y-6 animate-pulse">
-              {[1, 2, 3].map(i => (
-                <div key={i} className="space-y-2">
-                  <div className="h-4 bg-slate-100 dark:bg-slate-800 rounded w-2/3"></div>
-                  <div className="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full"></div>
-                </div>
-              ))}
-            </div>
-          ) : topPetitions.length > 0 ? (
-            <div className="space-y-7">
-              {topPetitions.map((p) => {
-                const sig = numericSigs(p);
-                const pct = Math.min((sig / 100000) * 100, 100);
-                const hit10k = sig >= 10000;
-                const hit100k = sig >= 100000;
-                return (
-                  <div key={p.id}>
-                    <div className="flex items-baseline justify-between gap-3 mb-2">
-                      <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">{p.title}</h4>
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 flex-shrink-0 tabular-nums">
-                        {formatSignatures(sig)}
-                      </span>
-                    </div>
-                    <div className="relative h-2.5 rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className="absolute inset-y-0 left-0 bg-blue-600 rounded-full transition-all duration-700"
-                        style={{ width: `${Math.max(pct, 1.5)}%` }}
-                      />
-                      {/* Government-response checkpoint at 10k */}
-                      <div
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2"
-                        style={{ left: '10%' }}
-                        title="10,000 signatures: the government must respond"
-                      >
-                        <div className={`w-4 h-4 rounded-full border-2 transition-colors ${hit10k
-                          ? 'bg-emerald-400 border-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,0.25)]'
-                          : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'}`} />
-                      </div>
-                      {/* Debate checkpoint at 100k */}
-                      <div
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2"
-                        style={{ left: '100%' }}
-                        title="100,000 signatures: considered for a Commons debate"
-                      >
-                        <div className={`w-5 h-5 rounded-full border-2 transition-colors ${hit100k
-                          ? 'bg-blue-600 border-white dark:border-slate-900 shadow-[0_0_0_3px_rgba(37,99,235,0.25)]'
-                          : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'}`} />
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 mt-1.5 h-4">
-                      {hit100k ? (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
-                          Reached the debate threshold
-                        </span>
-                      ) : hit10k ? (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                          Government response earned
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                          {(10000 - sig).toLocaleString()} more signatures for a government response
-                        </span>
-                      )}
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-auto tabular-nums">
-                        {Math.floor(pct)}% of the way
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="h-24 flex items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-              {loading ? 'Loading petition data…' : 'No petition data available.'}
-            </div>
-          )}
-        </div>
-        </Reveal>
-      </div>
-
       {/* Structured Petitions List */}
       <div className="space-y-6">
         {error && (
@@ -250,7 +111,7 @@ export const PetitionTracker: React.FC = () => {
             {error}
           </div>
         )}
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4 mb-4">
              <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <span className="relative flex h-3 w-3">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
@@ -258,12 +119,12 @@ export const PetitionTracker: React.FC = () => {
                 </span>
                 Trending Right Now
             </h3>
-            <span className="text-sm text-slate-500 dark:text-slate-400 hidden sm:block">
+            <span className="text-sm text-slate-500 dark:text-slate-400">
               {!countDate
                 ? 'From UK Parliament data'
                 : countsAreOld
-                  ? 'From UK Parliament data, not updated lately'
-                  : 'Updated daily from UK Parliament data'}
+                  ? `UK Parliament data, counted ${countDate.display}, not updated lately`
+                  : `UK Parliament data, counted ${countDate.display}`}
             </span>
         </div>
 
