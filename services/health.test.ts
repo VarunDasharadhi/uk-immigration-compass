@@ -287,11 +287,8 @@ test('test_7_health_lists_stale_steps_on_both_api_health_and_server_js', async (
     simplify: jest.fn(),
   }));
   jest.doMock('./alerts.js', () => ({
-    confirmSubscriber: jest.fn(),
     unsubscribeByToken: jest.fn(),
-    confirmationPage: jest.fn(),
-    invalidTokenPage: jest.fn(),
-    unsubscribePage: jest.fn(),
+    closedPage: jest.fn(),
   }));
   jest.doMock('./companiesHouse.js', () => ({ lookupCompany: jest.fn() }));
   jest.doMock('./news/feed.js', () => ({ getFeed: jest.fn(), getArchive: jest.fn() }));

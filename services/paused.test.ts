@@ -112,11 +112,8 @@ async function loadServer(opts: { realAlerts?: boolean; cache?: any; ai?: any; r
   if (opts.cache) jest.doMock('./cache.js', () => opts.cache);
   if (!opts.realAlerts) {
     jest.doMock('./alerts.js', () => ({
-      confirmSubscriber: jest.fn().mockResolvedValue(false),
       unsubscribeByToken: jest.fn().mockResolvedValue(false),
-      confirmationPage: jest.fn().mockReturnValue('CONFIRMED'),
-      invalidTokenPage: jest.fn().mockReturnValue('BAD TOKEN'),
-      unsubscribePage: jest.fn().mockReturnValue('UNSUBSCRIBED'),
+      closedPage: jest.fn().mockReturnValue('CLOSED'),
     }));
   }
   process.env.VERCEL = '1';
@@ -201,7 +198,7 @@ test('test_2_subscribe_route_closed', async () => {
   try {
     const response = await httpRequest(started.port, 'POST', '/api/alerts/subscribe', { email: 'reader@example.com' });
     expect(response.status).toBe(410);
-    expect(JSON.parse(response.body)).toEqual({ error: 'New email sign-ups are closed.' });
+    expect(JSON.parse(response.body)).toEqual({ error: 'Email sign-ups are closed.' });
     expect(getRedisClient).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(server.rate.checkRateLimit).not.toHaveBeenCalled();
@@ -212,7 +209,7 @@ test('test_2_subscribe_route_closed', async () => {
   }
 });
 
-test('test_3_confirm_and_unsubscribe_routes', async () => {
+test('test_3_old_email_links_sign_nobody_up_and_say_alerts_are_closed', async () => {
   freshModules();
   silentConsole();
   const records: Record<string, string> = {
@@ -245,16 +242,13 @@ test('test_3_confirm_and_unsubscribe_routes', async () => {
   const started = await startApp(server.app);
   try {
     const confirmed = await httpRequest(started.port, 'GET', '/api/alerts/confirm?token=tok-1');
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.body).toContain('Email alerts are paused');
-    expect(redis.hset).toHaveBeenCalledWith('alerts:subscribers', {
-      'reader@example.com': expect.stringContaining('"status":"confirmed"'),
-    });
+    expect(confirmed.status).toBe(410);
+    expect(confirmed.body).toContain('Email alerts are closed');
+    expect(redis.hset).not.toHaveBeenCalled();
 
     const unsubscribed = await httpRequest(started.port, 'GET', '/api/alerts/unsubscribe?token=tok-1');
     expect(unsubscribed.status).toBe(200);
-    expect(unsubscribed.body).toContain('You will not receive any more alerts.');
-    expect(unsubscribed.body).not.toContain('sign up again');
+    expect(unsubscribed.body).toContain('we have deleted every sign-up address');
     expect(redis.hdel).toHaveBeenCalledWith('alerts:subscribers', 'reader@example.com');
   } finally {
     await started.close();

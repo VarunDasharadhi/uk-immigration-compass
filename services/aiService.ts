@@ -7,7 +7,7 @@ import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, Sponsor
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { legalName, LegalName } from '../utils/legalName.js';
-import { bodyKey, ownRecords } from './ownHistory.js';
+import { bodyKey, mayBeOlder, ownRecords, samePlace } from './ownHistory.js';
 import * as sponsorStore from './sponsorStore.js';
 import { gzipTextToBase64, gunzipBase64ToText, hsetBatched } from './sponsorStore.js';
 
@@ -208,7 +208,6 @@ function levenshteinDistance(a: string, b: string): number {
 interface ExactSponsorMatch {
   kind: 'licensed' | 'ambiguous' | 'trade';
   entries: RegisterEntry[];
-  note?: string;
 }
 
 function matchesLegalQuery(q: LegalName, e: LegalName): boolean {
@@ -253,7 +252,7 @@ function townKey(town: string | undefined): string {
 function narrowToTown(entries: RegisterEntry[], town: string | undefined): RegisterEntry[] {
   const key = townKey(town);
   if (!key || entries.length === 0) return entries;
-  const matches = entries.filter(e => (e.town || '').trim().toLowerCase() === key);
+  const matches = entries.filter(e => samePlace(e.town, key));
   return matches.length > 0 ? matches : entries;
 }
 
@@ -264,11 +263,17 @@ function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string)
   if (pool.length === 0) return null;
   const qRaw = name.toLowerCase().trim();
   const q = legalName(name);
+  // Someone picked a bare name in a town with no licence under it, such as a
+  // removed sponsor. A namesake elsewhere is not the answer.
+  if (townKey(town) && q.base && !q.form) {
+    const inTown = pool.some(e => legalName(e.name).base === q.base && samePlace(e.town, town));
+    if (!inTown) return null;
+  }
   const rawMatches = pool.filter(e => e.name.toLowerCase().trim() === qRaw);
   if (rawMatches.length > 0) {
     // A town is only sent when someone picked this exact entry from a list, so
     // it answers the question; asking again would show the same list for ever.
-    const picked = townKey(town) ? rawMatches.filter(e => townKey(e.town || 'Unknown') === townKey(town)) : [];
+    const picked = townKey(town) ? rawMatches.filter(e => samePlace(e.town, town)) : [];
     if (picked.length > 0) return { kind: 'licensed', entries: picked };
     let entries = rawMatches;
     if (q.base && !q.form) {
@@ -286,7 +291,6 @@ function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string)
       return {
         kind: 'ambiguous',
         entries: distinctEntriesByNameAndTown(entries),
-        note: EXACT_AMBIGUOUS_NOTE,
       };
     }
     return { kind: 'licensed', entries };
@@ -316,7 +320,6 @@ function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string)
       return {
         kind: 'ambiguous',
         entries: distinctEntriesByNameAndTown(matches),
-        note: EXACT_AMBIGUOUS_NOTE,
       };
     }
     return { kind: 'licensed', entries: matches };
@@ -883,10 +886,12 @@ async function buildLicensedResult(
   // Grant date/history come from our own pre-fetched historical ledger, not a
   // live lookup — this never blocks on a network call.
   const base = legalName(reg.name).base;
-  const records = stripSpuriousRemovals(
-    ownRecords(await lookupRecords(reg.name), reg, pool.filter(e => legalName(e.name).base === base))
-  );
-  const history = buildHistoryFromRecords(records);
+  const current = pool.filter(e => legalName(e.name).base === base);
+  const underName = await lookupRecords(reg.name);
+  const own = ownRecords(underName, reg, current);
+  const history = buildHistoryFromRecords(stripSpuriousRemovals(own), mayBeOlder(underName, own, current));
+  // The licence held now began after the last removal, if there was one.
+  const lastRemoval = history.map(h => h.status).lastIndexOf('Revoked');
 
   return {
     companyName: reg.name,
@@ -895,7 +900,7 @@ async function buildLicensedResult(
     routes,
     status: 'Licensed',
     natureOfBusiness: 'Unknown',
-    dateGranted: history[0]?.date || 'Unknown',
+    dateGranted: history[lastRemoval + 1]?.date || 'Unknown',
     sponsorType: typeRatings.join(', ') || 'Worker',
     notes: 'Confirmed in the current UK Register of Licensed Sponsors (GOV.UK).',
     history,
@@ -1641,7 +1646,7 @@ export async function computeSponsorMovementsForPublish(): Promise<SponsorMoveme
   return computeRecentSponsorMovements();
 }
 
-function buildHistoryFromRecords(records: ExternalHistoryRecord[]): { date: string; status: string; details: string }[] {
+function buildHistoryFromRecords(records: ExternalHistoryRecord[], olderPossible: boolean): { date: string; status: string; details: string }[] {
   const history = records
     .filter(r => r.type === 'added' || r.type === 'removed')
     .map(r => ({
@@ -1651,6 +1656,10 @@ function buildHistoryFromRecords(records: ExternalHistoryRecord[]): { date: stri
         ? 'Added to the UK Register of Licensed Sponsors.'
         : 'Removed from the UK Register of Licensed Sponsors (the public register does not disclose whether this was revocation, surrender, or expiry).',
     }));
+  if (olderPossible && records[0]?.type === 'added' && history.length > 0) {
+    history[0].details =
+      'First observed under this name and town on the UK Register of Licensed Sponsors (exact grant date unknown).';
+  }
   if (!history.some(h => h.status === 'Granted') && records.length > 0) {
     history.unshift({
       date: records[0].date.slice(0, 10),
@@ -1676,21 +1685,26 @@ async function findExternalHistory(
   // the one seen last that has really left the register.
   const tried = new Set<string>();
   let matches: ExternalHistoryRecord[] = [];
+  let olderPossible = false;
   for (const seen of [...underName].reverse()) {
     const { company, city } = seen.data;
     const key = bodyKey(company, city);
     if (tried.has(key)) continue;
     tried.add(key);
-    if (town && !legalName(company).form && townKey(city) !== town) continue;
-    const own = stripSpuriousRemovals(ownRecords(underName, { name: company, town: city }, []));
+    if (town && !legalName(companyName).form && !samePlace(city, town)) continue;
+    const all = ownRecords(underName, { name: company, town: city }, []);
+    // An earlier self is not a separate sponsor that was removed.
+    for (const r of all) tried.add(bodyKey(r.data.company, r.data.city));
+    const own = stripSpuriousRemovals(all);
     if (own.at(-1)?.type !== 'removed') continue;
     matches = own;
+    olderPossible = mayBeOlder(underName, all, []);
     break;
   }
   if (matches.length === 0) return null;
   const latest = matches[matches.length - 1];
 
-  const history = buildHistoryFromRecords(matches);
+  const history = buildHistoryFromRecords(matches, olderPossible);
   const lastKnownTiers = [...matches].reverse().find(r => r.data.tiers && r.data.tiers.length)?.data.tiers || [];
 
   return {
@@ -1700,7 +1714,7 @@ async function findExternalHistory(
     routes: [...new Set(lastKnownTiers.map(t => (t.includes(' - ') ? t.split(' - ').pop()!.trim() : t)))],
     status: 'Revoked',
     natureOfBusiness: 'Unknown',
-    dateGranted: history[0]?.date || 'Unknown',
+    dateGranted: history.find(h => h.status === 'Granted')?.date || 'Unknown',
     sponsorType: lastKnownTiers.join(', ') || 'Worker',
     notes: `Removed from the UK Register of Licensed Sponsors on ${latest.date.slice(0, 10)}.`,
     history,
@@ -1821,6 +1835,14 @@ async function searchRegisterCandidatesFromStore(
   return searchRegisterCandidates(activePool, removedPool, name, limit);
 }
 
+function unsureResult(companyName: string, exact: ExactSponsorMatch): SponsorCheckResult {
+  return notFoundResult(
+    companyName,
+    EXACT_AMBIGUOUS_NOTE,
+    exact.entries.map(e => toCandidate(e, 'Licensed'))
+  );
+}
+
 async function checkSponsorOnceFromStore(companyName: string, town: string = ''): Promise<SponsorCheckResult> {
   const place = town.trim().toLowerCase();
   const queryShard = await sponsorStore.readShardForBase(legalName(companyName).base);
@@ -1831,14 +1853,7 @@ async function checkSponsorOnceFromStore(companyName: string, town: string = '')
   if (exact?.kind === 'licensed') {
     return buildLicensedResult(exact.entries, findCompanyRecordsFromStore, queryPool);
   }
-  if (exact?.kind === 'ambiguous') {
-    const candidates = exact.entries.map(e => toCandidate(e, 'Licensed'));
-    return notFoundResult(
-      companyName,
-      exact.note || 'We are not sure which company is meant. Choose the company you intended from the matches below.',
-      candidates
-    );
-  }
+  if (exact?.kind === 'ambiguous') return unsureResult(companyName, exact);
   if (exact?.kind === 'trade') {
     const tradeCandidates = exact.entries.slice(0, 5).map(e => toCandidate(e, 'Licensed'));
     const otherCandidates = await searchRegisterCandidatesFromStore(companyName, 5);
@@ -1852,6 +1867,8 @@ async function checkSponsorOnceFromStore(companyName: string, town: string = '')
   // 2. No exact match in the current register, so check the historical ledger.
   const externalHistory = await findExternalHistory(companyName, findCompanyRecordsFromStore, place);
   if (externalHistory) return externalHistory;
+  const elsewhere = place ? searchRegisterExact(queryPool, companyName) : null;
+  if (elsewhere?.kind === 'ambiguous') return unsureResult(companyName, elsewhere);
 
   // 3. Not found anywhere in our data, so suggest similarly-named entries.
   const candidateEntries = await searchRegisterCandidatesFromStore(companyName, 5);
@@ -1965,12 +1982,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
     return result;
   }
   if (exact?.kind === 'ambiguous') {
-    const candidates = exact.entries.map(e => toCandidate(e, 'Licensed'));
-    const result = notFoundResult(
-      companyName,
-      exact.note || 'We are not sure which company is meant. Choose the company you intended from the matches below.',
-      candidates
-    );
+    const result = unsureResult(companyName, exact);
     await cache.set(cacheKey, result);
     return result;
   }
@@ -1993,6 +2005,12 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   if (externalHistory) {
     await cache.set(cacheKey, externalHistory);
     return externalHistory;
+  }
+  const elsewhere = place ? searchRegisterExact(workerRegister, companyName) : null;
+  if (elsewhere?.kind === 'ambiguous') {
+    const result = unsureResult(companyName, elsewhere);
+    await cache.set(cacheKey, result);
+    return result;
   }
 
   // 3. Not found anywhere in our data — a plain, friendly message, with

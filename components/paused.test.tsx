@@ -231,7 +231,7 @@ test('test_5_no_email_input_on_news', async () => {
   expect(container.textContent || '').not.toMatch(/Email alerts/i);
 });
 
-test('test_6_privacy_says_earlier_addresses_held', async () => {
+test('test_6_privacy_says_sign_up_addresses_are_deleted', async () => {
   const { container } = await renderAt('/#/privacy');
   const text = container.textContent || '';
   expect(text).toContain('Email sign-ups are closed, and we no longer hold any sign-up addresses.');

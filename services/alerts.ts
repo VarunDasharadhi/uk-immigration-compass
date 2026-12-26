@@ -323,7 +323,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// ─── confirm / unsubscribe ───────────────────────────────────────────────────
+// ─── unsubscribe ───────────────────────────────────────────────────
 
 async function findByToken(redis: Redis, token: string): Promise<{ email: string; record: SubscriberRecord } | null> {
   if (!token) return null;
@@ -333,15 +333,6 @@ async function findByToken(redis: Redis, token: string): Promise<{ email: string
     if (record && record.token === token) return { email, record };
   }
   return null;
-}
-
-export async function confirmSubscriber(token: string): Promise<boolean> {
-  const redis = getRedisClient();
-  if (!redis) return false;
-  const found = await findByToken(redis, token);
-  if (!found || found.record.status === 'confirmed') return Boolean(found);
-  await redis.hset(SUBSCRIBERS_KEY, { [found.email]: JSON.stringify({ ...found.record, status: 'confirmed' }) });
-  return true;
 }
 
 export async function unsubscribeByToken(token: string): Promise<boolean> {
@@ -446,27 +437,11 @@ function responsePage(title: string, message: string): string {
 </html>`;
 }
 
-const CONFIRMED_PAGE = responsePage(
-  'Subscription confirmed',
-  'You are on the list. Email alerts are paused, so we are not sending any emails at the moment.'
-);
-const BAD_TOKEN_PAGE = responsePage(
-  'Link no longer valid',
-  'This link has already been used or the subscription no longer exists.'
-);
-const UNSUBSCRIBED_PAGE = responsePage(
-  'Unsubscribed',
-  'You will not receive any more alerts.'
+const CLOSED_PAGE = responsePage(
+  'Email alerts are closed',
+  'We no longer send emails, and we have deleted every sign-up address.'
 );
 
-export function confirmationPage(): string {
-  return CONFIRMED_PAGE;
-}
-
-export function invalidTokenPage(): string {
-  return BAD_TOKEN_PAGE;
-}
-
-export function unsubscribePage(): string {
-  return UNSUBSCRIBED_PAGE;
+export function closedPage(): string {
+  return CLOSED_PAGE;
 }

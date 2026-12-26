@@ -46,3 +46,4 @@ saying so rather than editing the old one.
 - 2026-12-26: Rule changes laid before Parliament show "Laid" until their start date, then "Active"; "Passed" is only for an Act. Why: a Statement of Changes is laid, not voted on, and Parliament can still reject it (Varun's choice).
 - 2026-12-26: The Firecrawl and Apify keys stay off the live site. Why: they are only a backup for GOV.UK pages that cannot be read directly, and the news job treats missing keys as normal (Varun's choice).
 - 2026-12-26: All stored sign-up email addresses are to be deleted, and the privacy page says none are held; it must not go live before the deletion is done (Varun's choice).
+- 2026-12-26: "Date granted" is the start of the licence held now, so the first grant after the last recorded removal; when the last event known is a removal, no date is shown. Why: about 1,500 entries showed the day a sponsor was removed as the day it was granted.

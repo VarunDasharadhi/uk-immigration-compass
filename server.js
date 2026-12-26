@@ -241,35 +241,21 @@ app.get('/api/company-lookup', async (req, res) => {
 // these ride on the api/index.ts catch-all (this Express app) in production.
 
 app.post('/api/alerts/subscribe', (_req, res) => {
-  res.status(410).json({ error: 'New email sign-ups are closed.' });
+  res.status(410).json({ error: 'Email sign-ups are closed.' });
 });
 
-app.get('/api/alerts/confirm', async (req, res) => {
-  const token = String(req.query.token || '');
-  try {
-    const ok = await alerts.confirmSubscriber(token);
-    res
-      .status(ok ? 200 : 404)
-      .type('html')
-      .send(ok ? alerts.confirmationPage() : alerts.invalidTokenPage());
-  } catch (err) {
-    console.error('[/api/alerts/confirm]', err);
-    res.status(500).type('html').send(alerts.invalidTokenPage());
-  }
+// Old links in emails people still have. Nobody can be signed up any more.
+app.get('/api/alerts/confirm', (_req, res) => {
+  res.status(410).type('html').send(alerts.closedPage());
 });
 
 app.get('/api/alerts/unsubscribe', async (req, res) => {
-  const token = String(req.query.token || '');
   try {
-    const ok = await alerts.unsubscribeByToken(token);
-    res
-      .status(ok ? 200 : 404)
-      .type('html')
-      .send(ok ? alerts.unsubscribePage() : alerts.invalidTokenPage());
+    await alerts.unsubscribeByToken(String(req.query.token || ''));
   } catch (err) {
     console.error('[/api/alerts/unsubscribe]', err);
-    res.status(500).type('html').send(alerts.invalidTokenPage());
   }
+  res.status(200).type('html').send(alerts.closedPage());
 });
 
 // ─── static SPA ──────────────────────────────────────────────────────────────

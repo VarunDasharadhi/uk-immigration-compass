@@ -24,6 +24,11 @@ function placeKey(town: string | undefined): string {
   return (town ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+/** Same town, whatever the spelling marks. The page sends "Unknown" for no town. */
+export function samePlace(a: string | undefined, b: string | undefined): boolean {
+  return placeKey(a || 'Unknown') === placeKey(b || 'Unknown');
+}
+
 /**
  * Company forms are unique across the country, so only bare names need the town,
  * and the trading name when one person runs two shops there.
@@ -58,7 +63,7 @@ export function ownRecords<T extends LedgerRecord>(
   const licensed = new Set(current.map(e => bodyKey(e.name, e.town)));
   // Records without a town belong to nobody in particular, unless the name only
   // ever stood for one body.
-  if (isPlaceless(start) && (byBody.size > 1 || licensed.size > 1)) return [];
+  if (isPlaceless(start) && new Set([...byBody.keys(), ...licensed]).size > 1) return [];
   const used = new Set([start]);
   let own = byBody.get(start) ?? [];
 
@@ -66,18 +71,33 @@ export function ownRecords<T extends LedgerRecord>(
   // on the same day, and nobody else did either.
   while (own.length > 0 && own[0].type === 'added') {
     const day = own[0].date.slice(0, 10);
-    const arrived = [...byBody].filter(([, list]) =>
-      list.some(r => r.type === 'added' && r.date.slice(0, 10) === day)
-    );
-    const left = [...byBody].filter(([, list]) => {
-      const last = list[list.length - 1];
-      return last.type === 'removed' && last.date.slice(0, 10) === day;
-    });
-    if (arrived.length !== 1 || left.length !== 1) break;
+    const on = (type: LedgerRecord['type']) =>
+      [...byBody].filter(([, list]) => list.some(r => r.type === type && r.date.slice(0, 10) === day));
+    const left = on('removed');
+    if (on('added').length !== 1 || left.length !== 1) break;
     const [key, list] = left[0];
+    const last = list[list.length - 1];
+    if (last.type !== 'removed' || last.date.slice(0, 10) !== day) break;
     if (used.has(key) || licensed.has(key) || isPlaceless(key)) break;
     used.add(key);
     own = [...list, ...own];
   }
   return own;
+}
+
+/**
+ * True when an older record under the name was left out and nobody on today's
+ * register accounts for it: it may be this body's own past, so the first date
+ * kept is only "since at least".
+ */
+export function mayBeOlder<T extends LedgerRecord>(
+  records: readonly T[],
+  own: readonly T[],
+  current: readonly Body[]
+): boolean {
+  if (own.length === 0) return false;
+  const licensed = new Set(current.map(e => bodyKey(e.name, e.town)));
+  return records.some(
+    r => r.date < own[0].date && !own.includes(r) && !licensed.has(bodyKey(r.data.company, r.data.city))
+  );
 }

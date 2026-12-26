@@ -392,6 +392,83 @@ describe('review fixes', () => {
     expect((await mod.checkSponsor('Riverside Surgery', 'Hull')).status).toBe('Not Found');
   });
 
+  it('a removed sponsor never opens as the licensed namesake in another town', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Riverside Practice', town: 'Leeds' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Riverside Practice', city: 'York' } },
+        { date: '2023-01-01', type: 'added', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Riverside Practice', city: 'York' } },
+      ],
+    });
+    expect(await mod.checkSponsor('Riverside Practice', 'York')).toMatchObject({
+      status: 'Revoked', town: 'York', dateGranted: '2022-02-08',
+    });
+    expect((await mod.checkSponsor('Riverside Practice', 'Hull')).status).toBe('Not Found');
+    const leeds = await mod.checkSponsor('Riverside Practice', 'Leeds');
+    expect(leeds).toMatchObject({ status: 'Licensed', dateGranted: '2023-01-01' });
+    expect(leeds.history).toHaveLength(1);
+  });
+
+  it('does not report the old town of a sponsor that moved as a removal', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Someone Else Ltd', town: 'Leeds' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2024-06-01', type: 'added', data: { company: 'Riverside Practice', city: 'York' } },
+      ],
+    });
+    expect((await mod.checkSponsor('Riverside Practice')).status).toBe('Not Found');
+  });
+
+  it('opens a removed sponsor with no town, or a town spelled with other marks', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Someone Else Ltd', town: 'Leeds' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Northgate Clinic', city: '' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Northgate Clinic', city: '' } },
+        { date: '2022-02-08', type: 'none', data: { company: 'Southgate Clinic', city: 'St. Albans' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Southgate Clinic', city: 'St Albans' } },
+      ],
+    });
+    expect((await mod.checkSponsor('Northgate Clinic', 'Unknown')).status).toBe('Revoked');
+    expect((await mod.checkSponsor('Southgate Clinic', 'St. Albans')).status).toBe('Revoked');
+  });
+
+  it('dates the licence held now, and says since at least when an older one may be its own', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Back Again Ltd', town: 'Leeds' }, { name: 'Moved Surgery', town: 'York' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Back Again Ltd', city: 'Leeds' } },
+        { date: '2023-01-01', type: 'removed', data: { company: 'Back Again Ltd', city: 'Leeds' } },
+        { date: '2025-03-01', type: 'added', data: { company: 'Back Again Ltd', city: 'Leeds' } },
+        { date: '2022-02-08', type: 'none', data: { company: 'Moved Surgery', city: 'Leeds' } },
+        { date: '2023-05-01', type: 'removed', data: { company: 'Moved Surgery', city: 'Leeds' } },
+        { date: '2023-05-02', type: 'added', data: { company: 'Moved Surgery', city: 'York' } },
+      ],
+    });
+    const back = await mod.checkSponsor('Back Again Ltd');
+    expect(back.dateGranted).toBe('2025-03-01');
+    expect(back.history.map(h => h.date)).toEqual(['2023-01-01', '2025-03-01']);
+    const moved = await mod.checkSponsor('Moved Surgery');
+    expect(moved.dateGranted).toBe('2023-05-02');
+    expect(moved.history[0].details).toMatch(/^First observed/);
+  });
+
+  it('gives no date when the last event known is a removal but the licence is back', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Back Ltd', town: 'Leeds' }],
+      ledger: [
+        { date: '2023-01-01', type: 'added', data: { company: 'Back Ltd', city: 'Leeds' } },
+        { date: '2025-06-01', type: 'removed', data: { company: 'Back Ltd', city: 'Leeds' } },
+      ],
+    });
+    const back = await mod.checkSponsor('Back Ltd');
+    expect(back).toMatchObject({ status: 'Licensed', dateGranted: 'Unknown' });
+    expect(back.history).toHaveLength(2);
+  });
+
   it('opens a picked entry that has no town on the register', async () => {
     const { mod } = await setup({
       register: [{ name: 'Acme', town: '', route: 'Student' }, { name: 'Acme', town: 'Leeds' }],

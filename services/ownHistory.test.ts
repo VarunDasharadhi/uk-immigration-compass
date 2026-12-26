@@ -1,4 +1,4 @@
-import { ownRecords, LedgerRecord } from './ownHistory';
+import { mayBeOlder, ownRecords, LedgerRecord } from './ownHistory';
 
 const rec = (date: string, type: LedgerRecord['type'], company: string, city: string): LedgerRecord => ({
   date: `${date}T12:00:00.000Z`,
@@ -96,6 +96,50 @@ describe('ownRecords', () => {
     for (const body of [york, hull]) {
       expect(days(ownRecords(pair, body, [york, hull]))).toEqual(['2024-01-01 added']);
     }
+  });
+
+  it('follows nothing when two bodies left that day, even if one came back later', () => {
+    const ledger = [
+      rec('2022-02-08', 'none', 'Acme', 'Leeds'),
+      rec('2022-02-08', 'none', 'Acme', 'Hull'),
+      rec('2024-01-01', 'removed', 'Acme', 'Leeds'),
+      rec('2024-01-01', 'removed', 'Acme', 'Hull'),
+      rec('2024-01-01', 'added', 'Acme', 'York'),
+      rec('2025-01-01', 'added', 'Acme', 'Hull'),
+    ];
+    const york = { name: 'Acme', town: 'York' };
+    expect(days(ownRecords(ledger, york, [york]))).toEqual(['2024-01-01 added']);
+  });
+
+  it('follows nothing back to a town that still has a licence, or to no town', () => {
+    for (const from of ['Leeds', '']) {
+      const ledger = [
+        rec('2022-02-08', 'none', 'Acme', from),
+        rec('2024-01-01', 'removed', 'Acme', from),
+        rec('2024-01-01', 'added', 'Acme', 'York'),
+      ];
+      const york = { name: 'Acme', town: 'York' };
+      expect(days(ownRecords(ledger, york, [york, { name: 'Acme', town: from }]))).toEqual(['2024-01-01 added']);
+    }
+  });
+
+  it.each(['LLP', 'plc'])('keeps the whole history of a %s that moved town', form => {
+    const ledger = [
+      rec('2022-02-08', 'none', `Acme ${form}`, 'Leeds'),
+      rec('2024-01-01', 'updated', `Acme ${form}`, 'York'),
+    ];
+    const acme = { name: `Acme ${form}`, town: 'York' };
+    expect(ownRecords(ledger, acme, [acme])).toEqual(ledger);
+  });
+
+  it('knows when the first date kept may not be the first', () => {
+    const ledger = [rec('2022-02-08', 'none', 'Acme', 'Leeds'), rec('2023-05-02', 'added', 'Acme', 'York')];
+    const york = { name: 'Acme', town: 'York' };
+    const own = ownRecords(ledger, york, [york]);
+    expect(mayBeOlder(ledger, own, [york])).toBe(true);
+    // Leeds is on today's register, so its record is explained.
+    expect(mayBeOlder(ledger, own, [york, { name: 'Acme', town: 'Leeds' }])).toBe(false);
+    expect(mayBeOlder(own, own, [york])).toBe(false);
   });
 
   it('ties a record without a town to nobody, unless the name is one body only', () => {

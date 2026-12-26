@@ -392,7 +392,7 @@ export const SponsorChecker: React.FC = () => {
                     <span className="font-semibold text-slate-900 dark:text-slate-100 text-sm">{result.sponsorType || 'Unknown'}</span>
                   </div>
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                    <span className="text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">{isFirstSeen(result.history?.[0]?.details) ? 'On the register since at least' : 'Date Granted'}</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">{isFirstSeen(result.history?.find(h => h.date === result.dateGranted && h.status !== 'Revoked')?.details) ? 'On the register since at least' : 'Date Granted'}</span>
                     <span className="font-semibold text-slate-900 dark:text-slate-100 text-sm">{result.dateGranted || 'Unknown'}</span>
                   </div>
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">

@@ -2,7 +2,6 @@ import {
   alertsConfigured,
   buildDigestEmail,
   collectSentHashes,
-  confirmSubscriber,
   selectDigestItems,
   sendDigestIfDue,
   unsubscribeByToken,
@@ -79,31 +78,12 @@ describe('alerts: configuration', () => {
   });
 });
 
-describe('alerts: confirm and unsubscribe', () => {
+describe('alerts: unsubscribe', () => {
   let redis: ReturnType<typeof makeRedis>;
 
   beforeEach(() => {
     redis = makeRedis();
     getRedisClientMock.mockReturnValue(redis);
-  });
-
-  it('flips a pending record to confirmed by token', async () => {
-    redis.hgetall.mockResolvedValue({ 'reader@example.com': pendingRecord() });
-    expect(await confirmSubscriber(TOKEN)).toBe(true);
-    const [key, fields] = redis.hset.mock.calls[0];
-    expect(key).toBe('alerts:subscribers');
-    expect(JSON.parse(fields['reader@example.com']).status).toBe('confirmed');
-  });
-
-  it('is idempotent for an already-confirmed token and rejects an unknown one', async () => {
-    redis.hgetall.mockResolvedValue({
-      'reader@example.com': JSON.stringify({ status: 'confirmed', token: TOKEN, subscribedAt: 'x' }),
-    });
-    expect(await confirmSubscriber(TOKEN)).toBe(true);
-    expect(redis.hset).not.toHaveBeenCalled();
-
-    expect(await confirmSubscriber('nope')).toBe(false);
-    expect(await confirmSubscriber('')).toBe(false);
   });
 
   it('matches tokens when Upstash hands back auto-deserialized objects instead of strings', async () => {
@@ -112,12 +92,6 @@ describe('alerts: confirm and unsubscribe', () => {
     redis.hgetall.mockResolvedValue({
       'reader@example.com': { status: 'pending', token: TOKEN, subscribedAt: 'x' },
     });
-    expect(await confirmSubscriber(TOKEN)).toBe(true);
-    expect(redis.hset).toHaveBeenCalledWith('alerts:subscribers', {
-      'reader@example.com': expect.stringContaining('"status":"confirmed"'),
-    });
-
-    redis.hset.mockClear();
     expect(await unsubscribeByToken(TOKEN)).toBe(true);
     expect(redis.hdel).toHaveBeenCalledWith('alerts:subscribers', 'reader@example.com');
   });

@@ -575,3 +575,21 @@ test('only an Act is Passed: rule changes are Laid until they start, then Active
   expect(statusOf(card('act'), '2027-01-03')).toBe('Passed');
   expect(statusOf(card('act'), '2027-01-04')).toBe('Active');
 });
+
+test.each([
+  ['rules', 'Laid'],
+  ['act', 'Passed'],
+] as const)('a news page that gives the start date does not hide the %s behind it', (kind, status) => {
+  const source = (k: string, unitKey: string, published: string, extra = {}) =>
+    ({ kind: k, title: 'T', url: `https://www.gov.uk/${unitKey}`, published, unitKey, ...extra });
+  const card = (dates: unknown[], extra = {}) =>
+    ({
+      sources: [source(kind, 'law', '2026-12-10', extra), source('news', 'news', '2026-12-12')],
+      dates,
+      whatChanges: [{ text: 'A change.' }],
+      writer: 'w',
+    }) as unknown as Parameters<typeof statusOf>[0];
+  const start = { kind: 'starts', date: '2027-01-04', event: 'Change starts', unitKey: 'news' };
+  expect(statusOf(card([start]), '2026-12-23')).toBe(status);
+  expect(statusOf(card([], { ruleDates: ['2027-01-04'] }), '2026-12-23')).toBe(status);
+});
