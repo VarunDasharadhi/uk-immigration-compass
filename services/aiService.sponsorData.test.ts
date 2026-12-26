@@ -460,6 +460,21 @@ describe('review fixes', () => {
     });
   });
 
+  it('a town of "-" or a name without its trading name does not open a namesake', async () => {
+    const { mod } = await setup({
+      register: [
+        { name: 'Riverside Practice', town: 'Leeds' },
+        { name: 'A Person T/A Cheeky Chicken', town: 'Portsmouth' },
+      ],
+      ledger: [
+        { date: '2023-01-01', type: 'added', data: { company: 'A Person', city: 'Portsmouth' } },
+        { date: '2024-01-01', type: 'removed', data: { company: 'A Person', city: 'Portsmouth' } },
+      ],
+    });
+    expect((await mod.checkSponsor('Riverside Practice', '-')).status).toBe('Not Found');
+    expect(await mod.checkSponsor('A Person', 'Portsmouth')).toMatchObject({ status: 'Revoked', companyName: 'A Person' });
+  });
+
   it('keeps the grant date of a removed sponsor when its namesake is licensed', async () => {
     const { mod } = await setup({
       register: [{ name: 'Riverside Practice', town: 'Leeds' }],

@@ -63,6 +63,18 @@ describe('SponsorChecker sidebar movements summary', () => {
     ).toBeInTheDocument();
   });
 
+  it('checks a sidebar company in its own town', async () => {
+    (apiClient.fetchSponsorChanges as jest.Mock).mockResolvedValue(MOVEMENTS);
+    (apiClient.checkSponsor as jest.Mock).mockRejectedValue(new Error('not needed here'));
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    window.scrollTo = jest.fn() as unknown as typeof window.scrollTo;
+    render(<SponsorChecker />);
+    const item = await screen.findByRole('button', { name: 'Check Beta Removed Ltd' });
+    await act(async () => item.click());
+    expect(apiClient.checkSponsor).toHaveBeenLastCalledWith('Beta Removed Ltd', 'Hull');
+    quiet.mockRestore();
+  });
+
   it('shows the fallback sentence when there is no summary data', async () => {
     (apiClient.fetchSponsorChanges as jest.Mock).mockResolvedValue({
       date: '',

@@ -246,7 +246,8 @@ function distinctEntriesByNameAndTown(entries: RegisterEntry[]): RegisterEntry[]
 }
 
 function townKey(town: string | undefined): string {
-  return typeof town === 'string' ? placeKey(town) : '';
+  // A town written only as "-" is no town, which the page calls "Unknown".
+  return typeof town === 'string' && town.trim() ? placeKey(town) || 'unknown' : '';
 }
 
 function narrowToTown(entries: RegisterEntry[], town: string | undefined): RegisterEntry[] {
@@ -267,7 +268,7 @@ function searchRegisterExact(all: RegisterEntry[], name: string, town?: string):
   const pool = townKey(town) && q.base && !q.form
     ? all.filter(e => {
         const ln = legalName(e.name);
-        return ln.base === q.base && samePlace(e.town, town) && (!q.trade || ln.trade === q.trade);
+        return ln.base === q.base && samePlace(e.town, town) && ln.trade === q.trade;
       })
     : all;
   if (pool.length === 0) return null;
@@ -1710,7 +1711,7 @@ async function findExternalHistory(
     if (!last || earlierSelves.has(key)) continue;
     if (town && !q.form) {
       if (!samePlace(last.data.city, town)) continue;
-      if (q.trade && legalName(last.data.company).trade !== q.trade) continue;
+      if (legalName(last.data.company).trade !== q.trade) continue;
     }
     const own = stripSpuriousRemovals(all);
     if (own.at(-1)?.type !== 'removed') continue;
