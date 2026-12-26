@@ -475,6 +475,40 @@ describe('review fixes', () => {
     expect(await mod.checkSponsor('A Person', 'Portsmouth')).toMatchObject({ status: 'Revoked', companyName: 'A Person' });
   });
 
+  it('gives no start date to a sponsor we only ever saw being removed', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Someone Else Ltd', town: 'Leeds' }],
+      ledger: [{ date: '2024-06-01', type: 'removed', data: { company: 'Gone Ltd', city: 'Leeds' } }],
+    });
+    const gone = await mod.checkSponsor('Gone Ltd');
+    expect(gone).toMatchObject({ status: 'Revoked', dateGranted: 'Unknown' });
+    expect(gone.history.map(h => `${h.date} ${h.status}`)).toEqual(['2024-06-01 Revoked']);
+  });
+
+  it('shows its own first date for a sponsor that arrived as a namesake left', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Riverside Practice', town: 'London' }],
+      ledger: [
+        { date: '2022-02-08', type: 'added', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2024-03-01', type: 'removed', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2024-03-01', type: 'added', data: { company: 'Riverside Practice', city: 'London' } },
+      ],
+    });
+    const london = await mod.checkSponsor('Riverside Practice');
+    expect(london).toMatchObject({ status: 'Licensed', dateGranted: '2024-03-01' });
+    expect(london.history).toHaveLength(1);
+    expect(london.history[0].details).toMatch(/^First observed/);
+  });
+
+  it('opens a Ltd company even when our list spells its town differently from the register', async () => {
+    // A Ltd name is unique, and history and register disagree on the town for some.
+    // Answering "Not Found" here would hide a real licence; the card names the real town.
+    const { mod } = await setup({ register: [{ name: 'Example Brewery Ltd', town: 'Enfield' }] });
+    expect(await mod.checkSponsor('Example Brewery Ltd', 'London')).toMatchObject({
+      status: 'Licensed', town: 'Enfield',
+    });
+  });
+
   it('keeps the grant date of a removed sponsor when its namesake is licensed', async () => {
     const { mod } = await setup({
       register: [{ name: 'Riverside Practice', town: 'Leeds' }],

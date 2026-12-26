@@ -7,7 +7,7 @@ import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, Sponsor
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { legalName, LegalName } from '../utils/legalName.js';
-import { bodyKey, mayBeOlder, ownRecords, placeKey, samePlace } from './ownHistory.js';
+import { bodyKey, earlierSelves, mayBeOlder, ownRecords, placeKey, samePlace } from './ownHistory.js';
 import * as sponsorStore from './sponsorStore.js';
 import { gzipTextToBase64, gunzipBase64ToText, hsetBatched } from './sponsorStore.js';
 
@@ -1663,7 +1663,8 @@ function buildHistoryFromRecords(records: ExternalHistoryRecord[], olderPossible
     history[0].details =
       'First observed under this name and town on the UK Register of Licensed Sponsors (exact grant date unknown).';
   }
-  if (!history.some(h => h.status === 'Granted') && records.length > 0) {
+  // A removal alone says when a sponsor left, not since when it was listed.
+  if (!history.some(h => h.status === 'Granted') && records.length > 0 && records[0].type !== 'removed') {
     history.unshift({
       date: records[0].date.slice(0, 10),
       status: 'Granted',
@@ -1697,18 +1698,12 @@ async function findExternalHistory(
     }
   }
   // The old town of a sponsor that moved is not a separate sponsor that was removed.
-  const earlierSelves = new Set<string>();
-  for (const [key, own] of bodies) {
-    for (const r of own) {
-      const part = bodyKey(r.data.company, r.data.city);
-      if (part !== key) earlierSelves.add(part);
-    }
-  }
+  const movedOn = earlierSelves(underName, current);
   let matches: ExternalHistoryRecord[] = [];
   let olderPossible = false;
   for (const [key, all] of bodies) {
     const last = all.at(-1);
-    if (!last || earlierSelves.has(key)) continue;
+    if (!last || movedOn.has(key)) continue;
     if (town && !q.form) {
       if (!samePlace(last.data.city, town)) continue;
       if (legalName(last.data.company).trade !== q.trade) continue;

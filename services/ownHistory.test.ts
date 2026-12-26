@@ -1,4 +1,4 @@
-import { mayBeOlder, ownRecords, LedgerRecord } from './ownHistory';
+import { earlierSelves, mayBeOlder, ownRecords, LedgerRecord } from './ownHistory';
 
 const rec = (date: string, type: LedgerRecord['type'], company: string, city: string): LedgerRecord => ({
   date: `${date}T12:00:00.000Z`,
@@ -56,17 +56,22 @@ describe('ownRecords', () => {
     expect(ownRecords(ledger, acme, [acme])).toEqual(ledger);
   });
 
-  it('follows a same-day change of town or name back to the first record', () => {
+  it('never lends the dates of a body that left the day another arrived', () => {
     const ledger = [
-      rec('2022-02-08', 'none', 'Acme Ltd', 'Leeds'),
-      rec('2024-01-01', 'removed', 'Acme Ltd', 'Leeds'),
-      rec('2024-01-01', 'added', 'Acme', 'York'),
+      rec('2022-02-08', 'added', 'Acme', 'Leeds'),
+      rec('2024-03-01', 'removed', 'Acme', 'Leeds'),
+      rec('2024-03-01', 'added', 'Acme', 'London'),
     ];
-    const acme = { name: 'Acme', town: 'York' };
-    expect(ownRecords(ledger, acme, [acme])).toEqual(ledger);
+    const london = { name: 'Acme', town: 'London' };
+    const own = ownRecords(ledger, london, [london]);
+    expect(days(own)).toEqual(['2024-03-01 added']);
+    // It may be a move, so London's own date is only "since at least" ...
+    expect(mayBeOlder(ledger, own, [london])).toBe(true);
+    // ... and Leeds is not called a removed sponsor.
+    expect([...earlierSelves(ledger, [london])]).toEqual(['town:leeds|']);
   });
 
-  it('follows nothing when two bodies could be the earlier one, or when it still has a licence', () => {
+  it('sees no move when two bodies could be the earlier one, and lends no dates', () => {
     const two = [
       rec('2022-02-08', 'none', 'Acme', 'Leeds'),
       rec('2022-02-08', 'none', 'Acme', 'Hull'),
@@ -76,6 +81,7 @@ describe('ownRecords', () => {
     ];
     const york = { name: 'Acme', town: 'York' };
     expect(days(ownRecords(two, york, [york]))).toEqual(['2024-01-01 added']);
+    expect(earlierSelves(two, [york]).size).toBe(0);
 
     const flips = [
       rec('2022-02-08', 'none', 'Acme', 'Leeds'),
@@ -93,12 +99,13 @@ describe('ownRecords', () => {
       rec('2024-01-01', 'added', 'Acme', 'York'),
       rec('2024-01-01', 'added', 'Acme', 'Hull'),
     ];
+    expect(earlierSelves(pair, [york, hull]).size).toBe(0);
     for (const body of [york, hull]) {
       expect(days(ownRecords(pair, body, [york, hull]))).toEqual(['2024-01-01 added']);
     }
   });
 
-  it('follows nothing when two bodies left that day, even if one came back later', () => {
+  it('sees no move when two bodies left that day, even if one came back later', () => {
     const ledger = [
       rec('2022-02-08', 'none', 'Acme', 'Leeds'),
       rec('2022-02-08', 'none', 'Acme', 'Hull'),
@@ -109,9 +116,10 @@ describe('ownRecords', () => {
     ];
     const york = { name: 'Acme', town: 'York' };
     expect(days(ownRecords(ledger, york, [york]))).toEqual(['2024-01-01 added']);
+    expect(earlierSelves(ledger, [york]).size).toBe(0);
   });
 
-  it('follows nothing back to a town that still has a licence, or to no town', () => {
+  it('sees no move from a town that still has a licence, or from no town', () => {
     for (const from of ['Leeds', '']) {
       const ledger = [
         rec('2022-02-08', 'none', 'Acme', from),
@@ -120,6 +128,7 @@ describe('ownRecords', () => {
       ];
       const york = { name: 'Acme', town: 'York' };
       expect(days(ownRecords(ledger, york, [york, { name: 'Acme', town: from }]))).toEqual(['2024-01-01 added']);
+      expect(earlierSelves(ledger, [york, { name: 'Acme', town: from }]).size).toBe(0);
     }
   });
 

@@ -42,16 +42,7 @@ function isPlaceless(key: string): boolean {
   return key.startsWith('town:|');
 }
 
-/**
- * `records` are sorted by date and already share the name's base.
- * `current` holds every register entry with that base, so a town that still has
- * its own licence is never read as somebody's old address.
- */
-export function ownRecords<T extends LedgerRecord>(
-  records: readonly T[],
-  body: Body,
-  current: readonly Body[]
-): T[] {
+function groupByBody<T extends LedgerRecord>(records: readonly T[]): Map<string, T[]> {
   const byBody = new Map<string, T[]>();
   for (const r of records) {
     const key = bodyKey(r.data.company, r.data.city);
@@ -59,30 +50,52 @@ export function ownRecords<T extends LedgerRecord>(
     if (list) list.push(r);
     else byBody.set(key, [r]);
   }
-  const start = bodyKey(body.name, body.town);
-  const licensed = new Set(current.map(e => bodyKey(e.name, e.town)));
+  return byBody;
+}
+
+/**
+ * The records of one body. `records` are sorted by date and already share the
+ * name's base; `current` holds every register entry with that base.
+ */
+export function ownRecords<T extends LedgerRecord>(
+  records: readonly T[],
+  body: Body,
+  current: readonly Body[]
+): T[] {
+  const byBody = groupByBody(records);
+  const key = bodyKey(body.name, body.town);
   // Records without a town belong to nobody in particular, unless the name only
   // ever stood for one body.
-  if (isPlaceless(start) && new Set([...byBody.keys(), ...licensed]).size > 1) return [];
-  const used = new Set([start]);
-  let own = byBody.get(start) ?? [];
+  if (isPlaceless(key) && new Set([...byBody.keys(), ...current.map(e => bodyKey(e.name, e.town))]).size > 1) {
+    return [];
+  }
+  return byBody.get(key) ?? [];
+}
 
-  // Follow a change of town or name back in time: one body left and one arrived
-  // on the same day, and nobody else did either.
-  while (own.length > 0 && own[0].type === 'added') {
+/**
+ * The bodies that look like the old town or name of another one: it left and the
+ * other arrived on the same day, and nobody else did either. That is likely a
+ * move but not proof, so it only stops us calling the old one removed. Its dates
+ * are never lent to the other.
+ */
+export function earlierSelves(records: readonly LedgerRecord[], current: readonly Body[]): Set<string> {
+  const byBody = groupByBody(records);
+  const licensed = new Set(current.map(e => bodyKey(e.name, e.town)));
+  const found = new Set<string>();
+  for (const [key, own] of byBody) {
+    if (own[0].type !== 'added') continue;
     const day = own[0].date.slice(0, 10);
     const on = (type: LedgerRecord['type']) =>
       [...byBody].filter(([, list]) => list.some(r => r.type === type && r.date.slice(0, 10) === day));
     const left = on('removed');
-    if (on('added').length !== 1 || left.length !== 1) break;
-    const [key, list] = left[0];
+    if (on('added').length !== 1 || left.length !== 1) continue;
+    const [old, list] = left[0];
     const last = list[list.length - 1];
-    if (last.type !== 'removed' || last.date.slice(0, 10) !== day) break;
-    if (used.has(key) || licensed.has(key) || isPlaceless(key)) break;
-    used.add(key);
-    own = [...list, ...own];
+    if (last.type !== 'removed' || last.date.slice(0, 10) !== day) continue;
+    if (old === key || licensed.has(old) || isPlaceless(old)) continue;
+    found.add(old);
   }
-  return own;
+  return found;
 }
 
 /**
