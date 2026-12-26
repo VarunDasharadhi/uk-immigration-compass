@@ -83,6 +83,36 @@ describe('ownRecords', () => {
     ];
     const leeds = { name: 'Acme', town: 'Leeds' };
     expect(days(ownRecords(flips, york, [york, leeds]))).toEqual(['2026-03-09 updated']);
-    expect(ownRecords(flips, york, [york])).toEqual(flips);
+    // Leeds may have left the register before the ledger noticed: still no guess.
+    expect(days(ownRecords(flips, york, [york]))).toEqual(['2026-03-09 updated']);
+
+    const hull = { name: 'Acme', town: 'Hull' };
+    const pair = [
+      rec('2022-02-08', 'none', 'Acme', 'Leeds'),
+      rec('2024-01-01', 'removed', 'Acme', 'Leeds'),
+      rec('2024-01-01', 'added', 'Acme', 'York'),
+      rec('2024-01-01', 'added', 'Acme', 'Hull'),
+    ];
+    for (const body of [york, hull]) {
+      expect(days(ownRecords(pair, body, [york, hull]))).toEqual(['2024-01-01 added']);
+    }
+  });
+
+  it('ties a record without a town to nobody, unless the name is one body only', () => {
+    const blank = [rec('2022-02-08', 'none', 'Acme', ''), rec('2024-01-01', 'added', 'Acme', 'York')];
+    const nowhere = { name: 'Acme', town: '' };
+    const york = { name: 'Acme', town: 'York' };
+    expect(ownRecords(blank, nowhere, [nowhere, york])).toEqual([]);
+    expect(days(ownRecords(blank, york, [nowhere, york]))).toEqual(['2024-01-01 added']);
+    expect(ownRecords(blank.slice(0, 1), nowhere, [nowhere])).toHaveLength(1);
+  });
+
+  it('keeps two shops of one person in one town apart', () => {
+    const ledger = [
+      rec('2023-05-10', 'added', 'A Person T/A Cheeky Chicken', 'Portsmouth'),
+      rec('2024-01-25', 'added', 'A Person T/A Premier Store', 'Portsmouth'),
+    ];
+    const store = { name: 'A Person T/A Premier Store', town: 'Portsmouth' };
+    expect(days(ownRecords(ledger, store, [store]))).toEqual(['2024-01-25 added']);
   });
 });

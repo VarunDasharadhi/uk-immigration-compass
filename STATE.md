@@ -116,4 +116,4 @@ English, no em dashes, professional navy look (bright cyan and flag colours both
 Verification gate: `npm test` (jest), `npm run type-check` (`tsc --noEmit`), `npm run lint`
 (`eslint src --ext .ts,.tsx`). All three are real, codified npm scripts.
 
-Last verified: 2026-12-24 (news, sponsor and Jargon Buster parts; the rest 2026-09-24)
+Last verified: 2026-12-26 (news, sponsor and Jargon Buster parts; the rest 2026-09-24)

@@ -7,7 +7,7 @@ import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, Sponsor
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { legalName, LegalName } from '../utils/legalName.js';
-import { ownRecords } from './ownHistory.js';
+import { bodyKey, ownRecords } from './ownHistory.js';
 import * as sponsorStore from './sponsorStore.js';
 import { gzipTextToBase64, gunzipBase64ToText, hsetBatched } from './sponsorStore.js';
 
@@ -268,7 +268,7 @@ function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string)
   if (rawMatches.length > 0) {
     // A town is only sent when someone picked this exact entry from a list, so
     // it answers the question; asking again would show the same list for ever.
-    const picked = townKey(town) ? rawMatches.filter(e => townKey(e.town) === townKey(town)) : [];
+    const picked = townKey(town) ? rawMatches.filter(e => townKey(e.town || 'Unknown') === townKey(town)) : [];
     if (picked.length > 0) return { kind: 'licensed', entries: picked };
     let entries = rawMatches;
     if (q.base && !q.form) {
@@ -1672,17 +1672,23 @@ async function findExternalHistory(
   town: string
 ): Promise<SponsorCheckResult | null> {
   const underName = await lookupRecords(companyName);
-  // The body meant is the one in the town asked for, else the one seen last.
-  const inTown = town ? underName.filter(r => townKey(r.data.city) === town) : [];
-  const seenLast = (inTown.length > 0 ? inTown : underName).at(-1);
-  if (!seenLast) return null;
-  const matches = stripSpuriousRemovals(
-    ownRecords(underName, { name: seenLast.data.company, town: seenLast.data.city }, [])
-  );
+  // Several bodies can share a bare name. Take the one in the town asked for, else
+  // the one seen last that has really left the register.
+  const tried = new Set<string>();
+  let matches: ExternalHistoryRecord[] = [];
+  for (const seen of [...underName].reverse()) {
+    const { company, city } = seen.data;
+    const key = bodyKey(company, city);
+    if (tried.has(key)) continue;
+    tried.add(key);
+    if (town && !legalName(company).form && townKey(city) !== town) continue;
+    const own = stripSpuriousRemovals(ownRecords(underName, { name: company, town: city }, []));
+    if (own.at(-1)?.type !== 'removed') continue;
+    matches = own;
+    break;
+  }
   if (matches.length === 0) return null;
-
   const latest = matches[matches.length - 1];
-  if (latest.type !== 'removed') return null;
 
   const history = buildHistoryFromRecords(matches);
   const lastKnownTiers = [...matches].reverse().find(r => r.data.tiers && r.data.tiers.length)?.data.tiers || [];

@@ -119,6 +119,17 @@ describe('SponsorChecker town choices', () => {
     expect(screen.getByText(badge)).toBeInTheDocument();
   });
 
+  it.each([
+    ['Revoked', 'Removed from the UK Register of Licensed Sponsors on 2024-06-01.', 'Licence status: Revoked'],
+    ['Not Found', 'This matches a trading name rather than the registered company name.', 'Licence status: Not Found'],
+    ['Unknown', 'Status could not be read.', 'Leeds'],
+  ])('a %s answer keeps its own look', async (status, notes, text) => {
+    await search('Riverside Practice', { ...LEEDS_RESULT, status, notes, candidates: SHARED_NAME_RESULT.candidates });
+    expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
+    expect(screen.getByText('Riverside Practice (Leeds)')).toBeInTheDocument();
+    expect(screen.queryByText(/Several sponsors/)).not.toBeInTheDocument();
+  });
+
   it('does not claim one shared name when the matches have different names', async () => {
     await search('Riverside Practice', {
       ...SHARED_NAME_RESULT,

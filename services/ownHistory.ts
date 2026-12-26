@@ -24,10 +24,17 @@ function placeKey(town: string | undefined): string {
   return (town ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-/** Company forms are unique across the country, so only bare names need the town. */
+/**
+ * Company forms are unique across the country, so only bare names need the town,
+ * and the trading name when one person runs two shops there.
+ */
 export function bodyKey(name: string, town: string | undefined): string {
-  const { form } = legalName(name);
-  return form ? `form:${form}` : `town:${placeKey(town)}`;
+  const { form, trade } = legalName(name);
+  return form ? `form:${form}` : `town:${placeKey(town)}|${trade}`;
+}
+
+function isPlaceless(key: string): boolean {
+  return key.startsWith('town:|');
 }
 
 /**
@@ -47,28 +54,30 @@ export function ownRecords<T extends LedgerRecord>(
     if (list) list.push(r);
     else byBody.set(key, [r]);
   }
-  let key = bodyKey(body.name, body.town);
+  const start = bodyKey(body.name, body.town);
   const licensed = new Set(current.map(e => bodyKey(e.name, e.town)));
-  const used = new Set([key]);
-  let own = byBody.get(key) ?? [];
+  // Records without a town belong to nobody in particular, unless the name only
+  // ever stood for one body.
+  if (isPlaceless(start) && (byBody.size > 1 || licensed.size > 1)) return [];
+  const used = new Set([start]);
+  let own = byBody.get(start) ?? [];
 
-  // Follow a change of town or name back in time, as long as only one other body
-  // can be the earlier self.
-  while (own.length > 0) {
-    const first = own[0];
-    if (first.type !== 'added' && first.type !== 'updated') break;
-    const day = first.date.slice(0, 10);
-    const earlier = [...byBody].filter(([other, list]) => {
-      if (used.has(other) || licensed.has(other)) return false;
+  // Follow a change of town or name back in time: one body left and one arrived
+  // on the same day, and nobody else did either.
+  while (own.length > 0 && own[0].type === 'added') {
+    const day = own[0].date.slice(0, 10);
+    const arrived = [...byBody].filter(([, list]) =>
+      list.some(r => r.type === 'added' && r.date.slice(0, 10) === day)
+    );
+    const left = [...byBody].filter(([, list]) => {
       const last = list[list.length - 1];
-      return first.type === 'added'
-        ? last.type === 'removed' && last.date.slice(0, 10) === day
-        : last.type !== 'removed' && last.date.slice(0, 10) < day;
+      return last.type === 'removed' && last.date.slice(0, 10) === day;
     });
-    if (earlier.length !== 1) break;
-    [key] = earlier[0];
+    if (arrived.length !== 1 || left.length !== 1) break;
+    const [key, list] = left[0];
+    if (used.has(key) || licensed.has(key) || isPlaceless(key)) break;
     used.add(key);
-    own = [...earlier[0][1], ...own];
+    own = [...list, ...own];
   }
   return own;
 }

@@ -377,6 +377,30 @@ describe('review fixes', () => {
     expect(horsham).toMatchObject({ status: 'Licensed', dateGranted: 'Unknown', history: [] });
   });
 
+  it('finds the removed namesake, and never answers for a town it has no record of', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Someone Else Ltd', town: 'Leeds' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Riverside Surgery', city: 'Leeds' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Riverside Surgery', city: 'Leeds' } },
+        { date: '2025-01-01', type: 'updated', data: { company: 'Riverside Surgery', city: 'York' } },
+      ],
+    });
+    const found = await mod.checkSponsor('Riverside Surgery');
+    expect(found).toMatchObject({ status: 'Revoked', town: 'Leeds', dateGranted: '2022-02-08' });
+    expect(found.history.map(h => h.date)).toEqual(['2022-02-08', '2024-06-01']);
+    expect((await mod.checkSponsor('Riverside Surgery', 'Hull')).status).toBe('Not Found');
+  });
+
+  it('opens a picked entry that has no town on the register', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Acme', town: '', route: 'Student' }, { name: 'Acme', town: 'Leeds' }],
+    });
+    const list = await mod.checkSponsor('Acme');
+    const blank = (list.candidates ?? []).find(c => c.town !== 'Leeds')!;
+    expect(await mod.checkSponsor(blank.name, blank.town)).toMatchObject({ status: 'Licensed', routes: ['Student'] });
+  });
+
   it('is not sure when a bare name and a Ltd name share a town', async () => {
     const { mod } = await setup({ register: [{ name: 'Acme', town: 'Leeds' }, { name: 'Acme Ltd', town: 'Leeds' }] });
     expect((await mod.checkSponsor('The Acme')).status).toBe('Not Found');
