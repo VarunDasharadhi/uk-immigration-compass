@@ -7,6 +7,7 @@ import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, Sponsor
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { legalName, LegalName } from '../utils/legalName.js';
+import { ownRecords } from './ownHistory.js';
 import * as sponsorStore from './sponsorStore.js';
 import { gzipTextToBase64, gunzipBase64ToText, hsetBatched } from './sponsorStore.js';
 
@@ -867,7 +868,8 @@ export async function invalidateRecentSponsorChanges(): Promise<void> {
 // to treat as a confirmed identity match).
 async function buildLicensedResult(
   rows: RegisterEntry[],
-  lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>
+  lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>,
+  pool: readonly RegisterEntry[]
 ): Promise<SponsorCheckResult> {
   const reg = rows[0];
   const routes = [...new Set(rows.map(r => r.route).filter(Boolean))];
@@ -880,7 +882,10 @@ async function buildLicensedResult(
 
   // Grant date/history come from our own pre-fetched historical ledger, not a
   // live lookup — this never blocks on a network call.
-  const records = await lookupRecords(reg.name);
+  const base = legalName(reg.name).base;
+  const records = stripSpuriousRemovals(
+    ownRecords(await lookupRecords(reg.name), reg, pool.filter(e => legalName(e.name).base === base))
+  );
   const history = buildHistoryFromRecords(records);
 
   return {
@@ -1464,7 +1469,8 @@ function stripSpuriousRemovals(records: ExternalHistoryRecord[]): ExternalHistor
   return cleaned;
 }
 
-// All historical records for one company, from our own pre-fetched ledger.
+// All historical records under one name, oldest first, from our own pre-fetched
+// ledger. A bare name can cover several bodies: see ownRecords.
 // Shared by buildLicensedResult (currently-licensed companies) and
 // findExternalHistory (removed ones) — same data source, same lookup.
 async function findCompanyRecords(companyName: string): Promise<ExternalHistoryRecord[]> {
@@ -1478,10 +1484,9 @@ async function findCompanyRecords(companyName: string): Promise<ExternalHistoryR
     for (const r of buckets.get(prefix) ?? []) if (isValidHistoryRecord(r)) records.push(r);
   }
   if (records.length === 0) return [];
-  const sorted = records
+  return records
     .filter(r => matchesLegalQuery(q, legalName(r.data.company)))
     .sort((a, b) => dateMs(a) - dateMs(b));
-  return stripSpuriousRemovals(sorted);
 }
 
 function fnv1aHash(input: string): number {
@@ -1663,9 +1668,17 @@ function buildHistoryFromRecords(records: ExternalHistoryRecord[]): { date: stri
 // ledger disagrees with the company being absent from our current register.
 async function findExternalHistory(
   companyName: string,
-  lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>
+  lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>,
+  town: string
 ): Promise<SponsorCheckResult | null> {
-  const matches = await lookupRecords(companyName);
+  const underName = await lookupRecords(companyName);
+  // The body meant is the one in the town asked for, else the one seen last.
+  const inTown = town ? underName.filter(r => townKey(r.data.city) === town) : [];
+  const seenLast = (inTown.length > 0 ? inTown : underName).at(-1);
+  if (!seenLast) return null;
+  const matches = stripSpuriousRemovals(
+    ownRecords(underName, { name: seenLast.data.company, town: seenLast.data.city }, [])
+  );
   if (matches.length === 0) return null;
 
   const latest = matches[matches.length - 1];
@@ -1758,10 +1771,9 @@ async function findCompanyRecordsFromStore(companyName: string): Promise<Externa
     }
   }
   if (records.length === 0) return [];
-  const sorted = records
+  return records
     .filter(r => isValidHistoryRecord(r) && matchesLegalQuery(q, legalName(r.data.company)))
     .sort((a, b) => dateMs(a) - dateMs(b));
-  return stripSpuriousRemovals(sorted);
 }
 
 // Every candidate tier only ever needs the names fields for the first
@@ -1811,7 +1823,7 @@ async function checkSponsorOnceFromStore(companyName: string, town: string = '')
   // 1. Exact register match: raw name first, then legalName base/form.
   const exact = searchRegisterExact(queryPool, companyName, place);
   if (exact?.kind === 'licensed') {
-    return buildLicensedResult(exact.entries, findCompanyRecordsFromStore);
+    return buildLicensedResult(exact.entries, findCompanyRecordsFromStore, queryPool);
   }
   if (exact?.kind === 'ambiguous') {
     const candidates = exact.entries.map(e => toCandidate(e, 'Licensed'));
@@ -1832,7 +1844,7 @@ async function checkSponsorOnceFromStore(companyName: string, town: string = '')
   }
 
   // 2. No exact match in the current register, so check the historical ledger.
-  const externalHistory = await findExternalHistory(companyName, findCompanyRecordsFromStore);
+  const externalHistory = await findExternalHistory(companyName, findCompanyRecordsFromStore, place);
   if (externalHistory) return externalHistory;
 
   // 3. Not found anywhere in our data, so suggest similarly-named entries.
@@ -1942,7 +1954,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   // 1. Exact register match: raw name first, then legalName base/form.
   const exact = searchRegisterExact(workerRegister, companyName, place);
   if (exact?.kind === 'licensed') {
-    const result = await buildLicensedResult(exact.entries, findCompanyRecords);
+    const result = await buildLicensedResult(exact.entries, findCompanyRecords, workerRegister);
     await cache.set(cacheKey, result);
     return result;
   }
@@ -1971,7 +1983,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   // 2. No exact match in the current register — check our own pre-fetched
   // historical ledger for a confirmed removal. Everything from here on reads
   // only from our own data; nothing in checkSponsor ever makes a live call.
-  const externalHistory = await findExternalHistory(companyName, findCompanyRecords);
+  const externalHistory = await findExternalHistory(companyName, findCompanyRecords, place);
   if (externalHistory) {
     await cache.set(cacheKey, externalHistory);
     return externalHistory;

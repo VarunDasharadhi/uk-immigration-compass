@@ -106,6 +106,19 @@ describe('SponsorChecker town choices', () => {
     expect(screen.getAllByRole('button', { name: /Riverside Practice.*Licensed/ })).toHaveLength(2);
   });
 
+  it.each([
+    ['First observed on the UK Register of Licensed Sponsors (exact grant date unknown).', 'On the register since at least', 'On the register'],
+    ['Added to the UK Register of Licensed Sponsors.', 'Date Granted', 'Granted'],
+  ])('labels the date by what is known: %s', async (details, label, badge) => {
+    await search('Riverside Practice', {
+      ...LEEDS_RESULT,
+      dateGranted: '2022-02-08',
+      history: [{ date: '2022-02-08', status: 'Granted', details }],
+    });
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByText(badge)).toBeInTheDocument();
+  });
+
   it('does not claim one shared name when the matches have different names', async () => {
     await search('Riverside Practice', {
       ...SHARED_NAME_RESULT,

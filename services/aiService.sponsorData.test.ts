@@ -352,6 +352,31 @@ describe('review fixes', () => {
     expect((await mod.checkSponsor('Acme', 'York')).status).toBe('Not Found');
   });
 
+  it('shows each namesake its own date and events, never the other one', async () => {
+    const ledger = [
+      { date: '2022-02-08', type: 'none' as const, data: { company: 'Riverside Surgery', city: 'Inverness' } },
+      { date: '2023-05-01', type: 'added' as const, data: { company: 'Riverside Surgery', city: 'Hull' } },
+      { date: '2025-11-05', type: 'added' as const, data: { company: 'Riverside Surgery', city: 'Blackwood' } },
+      { date: '2026-01-10', type: 'removed' as const, data: { company: 'Riverside Surgery', city: 'Hull' } },
+    ];
+    const { mod } = await setup({
+      register: [
+        { name: 'Riverside Surgery', town: 'Inverness' },
+        { name: 'Riverside Surgery', town: 'Blackwood' },
+        { name: 'Riverside Surgery', town: 'Horsham' },
+      ],
+      ledger,
+    });
+    const inverness = await mod.checkSponsor('Riverside Surgery', 'Inverness');
+    expect(inverness.dateGranted).toBe('2022-02-08');
+    expect(inverness.history).toHaveLength(1);
+    expect(inverness.history[0].details).toMatch(/^First observed/);
+    const blackwood = await mod.checkSponsor('Riverside Surgery', 'Blackwood');
+    expect(blackwood.history.map(h => `${h.date} ${h.status}`)).toEqual(['2025-11-05 Granted']);
+    const horsham = await mod.checkSponsor('Riverside Surgery', 'Horsham');
+    expect(horsham).toMatchObject({ status: 'Licensed', dateGranted: 'Unknown', history: [] });
+  });
+
   it('is not sure when a bare name and a Ltd name share a town', async () => {
     const { mod } = await setup({ register: [{ name: 'Acme', town: 'Leeds' }, { name: 'Acme Ltd', town: 'Leeds' }] });
     expect((await mod.checkSponsor('The Acme')).status).toBe('Not Found');

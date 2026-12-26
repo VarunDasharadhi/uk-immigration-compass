@@ -34,6 +34,10 @@ function unsureMessage(result: SponsorCheckResult | null): string | null {
     : 'Several sponsors have very similar names. Choose the one you meant.';
 }
 
+// Our history starts on 8 February 2022, and some later entries were first seen
+// without a grant event. Those dates say "listed by then", not "granted then".
+const isFirstSeen = (details: string | undefined) => Boolean(details?.startsWith('First observed'));
+
 export const SponsorChecker: React.FC = () => {
   // The view lives in the URL hash (#/sponsors/browse) so a refresh keeps it.
   const [view, setView] = useState<'check' | 'browse'>(() =>
@@ -388,7 +392,7 @@ export const SponsorChecker: React.FC = () => {
                     <span className="font-semibold text-slate-900 dark:text-slate-100 text-sm">{result.sponsorType || 'Unknown'}</span>
                   </div>
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                    <span className="text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">Date Granted</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">{isFirstSeen(result.history?.[0]?.details) ? 'On the register since at least' : 'Date Granted'}</span>
                     <span className="font-semibold text-slate-900 dark:text-slate-100 text-sm">{result.dateGranted || 'Unknown'}</span>
                   </div>
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
@@ -492,7 +496,7 @@ export const SponsorChecker: React.FC = () => {
                             <div className={`p-4 rounded-xl border ${bgColor}`}>
                               <div className="flex items-center gap-2 mb-1">
                                 <ChevronRight className={`w-3.5 h-3.5 ${textColor}`} />
-                                <span className={`text-xs font-bold uppercase tracking-wider ${textColor}`}>{event.status}</span>
+                                <span className={`text-xs font-bold uppercase tracking-wider ${textColor}`}>{isFirstSeen(event.details) ? 'On the register' : event.status}</span>
                                 <span className="text-xs text-slate-400 dark:text-slate-500 ml-auto">{event.date}</span>
                               </div>
                               <p className="text-sm text-slate-700 dark:text-slate-300">{event.details}</p>
