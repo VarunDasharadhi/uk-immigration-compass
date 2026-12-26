@@ -2,7 +2,7 @@ import React from 'react';
 import { NewsItem, GroundingChunk } from '../../types';
 import { isOfficialUrl } from '../../utils/newsParsing';
 import {
-  Briefcase, GraduationCap, Heart, Globe, AlertCircle, CheckCircle2, Megaphone, Activity, Zap,
+  Briefcase, GraduationCap, Heart, Globe, AlertCircle, CheckCircle2, Landmark, Megaphone, Activity, Zap,
 } from 'lucide-react';
 
 export const CATEGORIES = ['All', 'Work', 'Student', 'Family', 'Asylum', 'General'];
@@ -21,6 +21,7 @@ export const CategoryIcon: React.FC<{ category: string }> = ({ category }) => {
 export const StatusBadge: React.FC<{ status: string; large?: boolean }> = ({ status, large = false }) => {
   const styles: Record<string, string> = {
     Active: 'bg-emerald-50 text-emerald-700 border-emerald-200 ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 dark:ring-emerald-900/40',
+    Laid: 'bg-blue-50 text-blue-700 border-blue-200 ring-blue-100 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 dark:ring-blue-900/40',
     Passed: 'bg-blue-50 text-blue-700 border-blue-200 ring-blue-100 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 dark:ring-blue-900/40',
     Proposed: 'bg-amber-50 text-amber-700 border-amber-200 ring-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 dark:ring-amber-900/40',
     Discussion: 'bg-purple-50 text-purple-700 border-purple-200 ring-purple-100 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800 dark:ring-purple-900/40',
@@ -29,6 +30,7 @@ export const StatusBadge: React.FC<{ status: string; large?: boolean }> = ({ sta
 
   const icons: Record<string, any> = {
     Active: CheckCircle2,
+    Laid: Landmark,
     Passed: CheckCircle2,
     Proposed: Activity,
     Discussion: Megaphone,
@@ -39,7 +41,10 @@ export const StatusBadge: React.FC<{ status: string; large?: boolean }> = ({ sta
   const styleClass = styles[normalizedStatus];
 
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full font-bold uppercase tracking-wider border ring-1 ${styleClass} ${large ? 'px-4 py-1.5 text-xs' : 'px-3 py-1 text-[11px]'}`}>
+    <span
+      title={normalizedStatus === 'Laid' ? 'Laid before Parliament. Not in force yet.' : undefined}
+      className={`inline-flex items-center gap-1.5 rounded-full font-bold uppercase tracking-wider border ring-1 ${styleClass} ${large ? 'px-4 py-1.5 text-xs' : 'px-3 py-1 text-[11px]'}`}
+    >
       <Icon className={large ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
       {status}
     </span>

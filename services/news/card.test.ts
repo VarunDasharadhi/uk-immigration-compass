@@ -161,7 +161,7 @@ test('test_3_status_is_worked_out_from_dates_and_kind', () => {
     ],
   });
   const before = JSON.stringify(rulesCard);
-  expect(statusOf(rulesCard, '2026-12-23')).toBe('Passed');
+  expect(statusOf(rulesCard, '2026-12-23')).toBe('Laid');
   expect(statusOf(rulesCard, '2027-03-26')).toBe('Active');
   expect(JSON.stringify(rulesCard)).toBe(before);
 
@@ -211,7 +211,7 @@ test('test_3_status_is_worked_out_from_dates_and_kind', () => {
     ],
     dates: [],
   });
-  expect(statusOf(partialRulesCard, '2027-03-26')).toBe('Passed');
+  expect(statusOf(partialRulesCard, '2027-03-26')).toBe('Laid');
   expect(statusOf(partialRulesCard, '2027-04-01')).toBe('Active');
 });
 
@@ -247,7 +247,7 @@ test('test_4_newer_source_start_date_wins_over_older_source', () => {
     ],
   });
 
-  expect(statusOf(card, '2026-12-23')).toBe('Passed');
+  expect(statusOf(card, '2026-12-23')).toBe('Laid');
   const item = toNewsItem(card, '2026-12-23');
   expect(item.date).toBe('Effective 26 March 2027');
   expect(item.nextSteps).toContain('Starts on 26 March 2027.');
@@ -354,7 +354,7 @@ test('test_8_official_only_card_is_complete_news_item', () => {
   expect(item.details).toBe(officialText);
   expect(item.impact).toBe('See the official page for who this affects.');
   expect(item.aiWritten).toBe(false);
-  expect(item.status).toBe('Passed');
+  expect(item.status).toBe('Laid');
 
   const required: (keyof NewsItem)[] = [
     'id',
@@ -515,7 +515,7 @@ test('test_7_plan_starts_and_partial_starts_are_consequences_kept_apart_from_rul
     ],
     whatChanges: [makePoint()],
   });
-  expect(statusOf(rulesCard, '2026-12-23')).toBe('Passed');
+  expect(statusOf(rulesCard, '2026-12-23')).toBe('Laid');
   expect(statusOf(rulesCard, '2027-03-26')).toBe('Active');
   const rulesItem = toNewsItem(rulesCard, '2026-12-23');
   expect(rulesItem.date).toBe('Effective 26 March 2027');
@@ -560,4 +560,18 @@ test('test_f11_to_news_item_sets_point_count_from_what_changes', () => {
     ],
   });
   expect(toNewsItem(card, '2026-12-23').pointCount).toBe(3);
+});
+
+test('only an Act is Passed: rule changes are Laid until they start, then Active', () => {
+  const card = (kind: 'rules' | 'act') =>
+    ({
+      sources: [{ kind, title: 'T', url: 'https://www.gov.uk/x', published: '2026-12-10', unitKey: 'u' }],
+      dates: [{ kind: 'starts', date: '2027-01-04', event: 'Change starts', unitKey: 'u' }],
+      whatChanges: [{ text: 'A change.' }],
+      writer: 'w',
+    }) as unknown as Parameters<typeof statusOf>[0];
+  expect(statusOf(card('rules'), '2027-01-03')).toBe('Laid');
+  expect(statusOf(card('rules'), '2027-01-04')).toBe('Active');
+  expect(statusOf(card('act'), '2027-01-03')).toBe('Passed');
+  expect(statusOf(card('act'), '2027-01-04')).toBe('Active');
 });

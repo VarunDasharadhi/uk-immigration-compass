@@ -123,7 +123,7 @@ test('test_9_feed_limits_sorts_sources_checked_at_and_status_by_date_without_wri
 
   const passed = await getFeed(new Date('2026-12-23T12:00:00.000Z'));
   const active = await getFeed(new Date('2027-03-26T12:00:00.000Z'));
-  expect(passed.items[0].status).toBe('Passed');
+  expect(passed.items[0].status).toBe('Laid');
   expect(active.items[0].status).toBe('Active');
   expect(setStrictMock).not.toHaveBeenCalled();
   expect(JSON.stringify(cards)).toBe(before);

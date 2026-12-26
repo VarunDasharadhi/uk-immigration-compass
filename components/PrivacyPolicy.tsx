@@ -49,15 +49,15 @@ export const PrivacyPolicy: React.FC = () => {
         <h1 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mb-4">
           Privacy Policy
         </h1>
-        <p className="text-slate-500 dark:text-slate-400">Last updated 24 December 2026</p>
+        <p className="text-slate-500 dark:text-slate-400">Last updated 26 December 2026</p>
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-lg shadow-slate-200/50 dark:shadow-black/30 border border-slate-200 dark:border-slate-700 p-6 md:p-10">
         <Section title="The short version">
           <p>
             UK Immigration Compass is a free, non-profit information tool. There are no
-            accounts and no logins. New email sign-ups are closed. If you signed up for email
-            alerts before, we still hold your email address. We do not sell data.
+            accounts and no logins. Email sign-ups are closed, and we no longer hold any
+            sign-up addresses. We do not sell data.
           </p>
         </Section>
 
@@ -70,7 +70,7 @@ export const PrivacyPolicy: React.FC = () => {
           </p>
           <p>
             <strong>IP address, to prevent abuse.</strong> When you use the sponsor checker or
-            the sponsor directory, your IP address is kept in our database for a few minutes
+            the sponsor directory, your IP address is kept in our database, run by Upstash, for a few minutes
             to limit how many requests one visitor can make. For the Jargon Buster we keep a
             scrambled code made from your IP address for up to two days, to limit how much one
             visitor can use it. Our host, Vercel, also keeps standard server logs.
@@ -82,12 +82,9 @@ export const PrivacyPolicy: React.FC = () => {
             personal details into the search box.
           </p>
           <p>
-            <strong>Email addresses from earlier sign-ups.</strong> We are not sending any
-            alert emails. For each address we still hold the address, the sign-up date,
-            whether it was confirmed and a random code used in the email links, stored with
-            our database provider, Upstash. Our email provider, Resend, was given the address
-            to send the confirmation and any alert emails. To have it removed, use the unsubscribe link in an
-            email from us, or email developerworld.net@gmail.com.
+            <strong>Email addresses from earlier sign-ups.</strong> We send no alert emails and
+            have deleted every sign-up address from our database. Resend, the company that sent
+            those emails for us, may still have its own records of them.
           </p>
         </Section>
 

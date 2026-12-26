@@ -9,7 +9,7 @@ export interface Draft {
   category: Category;
 }
 
-type Status = 'Active' | 'Passed' | 'Proposed' | 'Discussion' | 'Unknown';
+type Status = 'Active' | 'Laid' | 'Passed' | 'Proposed' | 'Discussion' | 'Unknown';
 
 const CATEGORIES: Category[] = ['Work', 'Student', 'Family', 'Asylum', 'General'];
 
@@ -373,6 +373,12 @@ function newestOfKinds(sources: CardSource[], kinds: CardSource['kind'][]): Card
 const DONE_WORDS = /\b(has|have) (now )?(been )?(revoked|suspended|reopened|opened|removed|blocked|closed)\b|\b(is|are) (now )?(suspended|blocked|barred)\b/i;
 const PLAN_WORDS = /\b(will|would|plans?|planned|propose[ds]?|announced|consult\w*|bill)\b/i;
 
+// Rule changes are laid before Parliament, not voted through, and it can still
+// reject them. Only an Act has passed.
+function aheadStatus(source: CardSource | undefined): Status {
+  return source?.kind === 'act' ? 'Passed' : 'Laid';
+}
+
 export function statusOf(card: StoredCard, today: string): Status {
   const sources = Array.isArray(card.sources) ? card.sources : [];
   const dates = Array.isArray(card.dates) ? card.dates : [];
@@ -387,7 +393,8 @@ export function statusOf(card: StoredCard, today: string): Status {
     return 'Active';
   }
   if (hasRulesOrAct && starts.length > 0) {
-    return 'Passed';
+    const ownKind = startSource?.kind === 'rules' || startSource?.kind === 'act';
+    return aheadStatus(ownKind ? startSource : newestOfKinds(sources, ['rules', 'act']));
   }
   if (hasRulesOrAct && starts.length === 0) {
     const source = newestOfKinds(sources, ['rules', 'act']);
@@ -398,7 +405,7 @@ export function statusOf(card: StoredCard, today: string): Status {
     if (ruleDates.length === 0) return 'Unknown';
     const arrived = ruleDates.map(date => dateArrived(date, today));
     if (arrived.every(Boolean)) return 'Active';
-    if (arrived.every(value => !value)) return 'Passed';
+    if (arrived.every(value => !value)) return aheadStatus(source);
     return 'Unknown';
   }
 

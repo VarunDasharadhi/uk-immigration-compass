@@ -180,6 +180,7 @@ test('test_3_no_status_cards_or_feed_fetch', async () => {
   expect(newsText).not.toContain('Proposed');
   expect(newsText).not.toContain('Active');
   expect(newsText).not.toContain('Passed');
+  expect(newsText).not.toContain('Laid');
   expect(fetchMock.mock.calls.map(call => String(call[0])).join(' ')).not.toMatch(/\/api\/updates/);
   cleanup();
 
@@ -189,6 +190,7 @@ test('test_3_no_status_cards_or_feed_fetch', async () => {
   expect(archiveText).not.toContain('Proposed');
   expect(archiveText).not.toContain('Active');
   expect(archiveText).not.toContain('Passed');
+  expect(archiveText).not.toContain('Laid');
   expect(fetchMock.mock.calls.map(call => String(call[0])).join(' ')).not.toMatch(/\/api\/updates/);
   cleanup();
 
@@ -197,6 +199,7 @@ test('test_3_no_status_cards_or_feed_fetch', async () => {
     expect(prerender.output).not.toContain('Proposed');
     expect(prerender.output).not.toContain('Active');
     expect(prerender.output).not.toContain('Passed');
+    expect(prerender.output).not.toContain('Laid');
   } finally {
     prerender.cleanup();
   }
@@ -231,9 +234,9 @@ test('test_5_no_email_input_on_news', async () => {
 test('test_6_privacy_says_earlier_addresses_held', async () => {
   const { container } = await renderAt('/#/privacy');
   const text = container.textContent || '';
-  expect(text).toContain('New email sign-ups are closed.');
-  expect(text).toContain('If you signed up for email alerts before, we still hold your email address.');
-  expect(text).toContain('We are not sending any alert emails.');
+  expect(text).toContain('Email sign-ups are closed, and we no longer hold any sign-up addresses.');
+  expect(text).toContain('have deleted every sign-up address from our database');
+  expect(text).not.toContain('we still hold');
   expect(text).not.toMatch(/we do not collect names, emails/i);
   expect(text).not.toMatch(/none is collected/i);
   expect(text).not.toMatch(/No selling or sharing of personal data/i);
