@@ -20,13 +20,13 @@ export interface Body {
   town?: string;
 }
 
-function placeKey(town: string | undefined): string {
+export function placeKey(town: string | undefined): string {
   return (town ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 /** Same town, whatever the spelling marks. The page sends "Unknown" for no town. */
 export function samePlace(a: string | undefined, b: string | undefined): boolean {
-  return placeKey(a || 'Unknown') === placeKey(b || 'Unknown');
+  return (placeKey(a) || 'unknown') === (placeKey(b) || 'unknown');
 }
 
 /**
@@ -97,7 +97,8 @@ export function mayBeOlder<T extends LedgerRecord>(
 ): boolean {
   if (own.length === 0) return false;
   const licensed = new Set(current.map(e => bodyKey(e.name, e.town)));
+  const first = own[0].date.slice(0, 10);
   return records.some(
-    r => r.date < own[0].date && !own.includes(r) && !licensed.has(bodyKey(r.data.company, r.data.city))
+    r => r.date.slice(0, 10) < first && !own.includes(r) && !licensed.has(bodyKey(r.data.company, r.data.city))
   );
 }

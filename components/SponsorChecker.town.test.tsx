@@ -119,6 +119,16 @@ describe('SponsorChecker town choices', () => {
     expect(screen.getByText(badge)).toBeInTheDocument();
   });
 
+  it('labels the date shown, not the first event in the history', async () => {
+    const seen = { date: '2022-02-08', status: 'Granted', details: 'First observed on the register.' };
+    const gone = { date: '2023-01-01', status: 'Revoked', details: 'Removed.' };
+    const back = { date: '2025-03-01', status: 'Granted', details: 'Added to the register.' };
+    await search('Riverside Practice', { ...LEEDS_RESULT, dateGranted: '2025-03-01', history: [seen, gone, back] });
+    expect(await screen.findByText('Date Granted')).toBeInTheDocument();
+    expect(screen.queryByText('On the register since at least')).not.toBeInTheDocument();
+    expect(screen.getByText('On the register')).toBeInTheDocument();
+  });
+
   it.each([
     ['Revoked', 'Removed from the UK Register of Licensed Sponsors on 2024-06-01.', 'Licence status: Revoked'],
     ['Not Found', 'This matches a trading name rather than the registered company name.', 'Licence status: Not Found'],

@@ -568,7 +568,7 @@ export const SponsorChecker: React.FC = () => {
                   <button
                     key={`${item.company}-${idx}`}
                     type="button"
-                    onClick={() => handleDirectorySelect(item.company)}
+                    onClick={() => handleDirectorySelect(item.company, item.town)}
                     aria-label={`Check ${item.company}`}
                     className="w-full text-left flex items-start justify-between gap-3 border-b border-slate-800 pb-3 last:border-0 last:pb-0 group cursor-pointer"
                   >

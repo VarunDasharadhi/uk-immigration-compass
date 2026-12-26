@@ -7,7 +7,7 @@ import { NewsItem, UpdatesResponse, SponsorCheckResult, SponsorNewsItem, Sponsor
 import * as cache from './cache.js';
 import { canonicalName } from '../utils/canonicalName.js';
 import { legalName, LegalName } from '../utils/legalName.js';
-import { bodyKey, mayBeOlder, ownRecords, samePlace } from './ownHistory.js';
+import { bodyKey, mayBeOlder, ownRecords, placeKey, samePlace } from './ownHistory.js';
 import * as sponsorStore from './sponsorStore.js';
 import { gzipTextToBase64, gunzipBase64ToText, hsetBatched } from './sponsorStore.js';
 
@@ -237,7 +237,7 @@ function distinctEntriesByNameAndTown(entries: RegisterEntry[]): RegisterEntry[]
   const seen = new Set<string>();
   const result: RegisterEntry[] = [];
   for (const e of entries) {
-    const key = `${e.name.toLowerCase().trim()}|${(e.town || '').trim().toLowerCase()}`;
+    const key = `${e.name.toLowerCase().trim()}|${townKey(e.town)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     result.push(e);
@@ -246,7 +246,7 @@ function distinctEntriesByNameAndTown(entries: RegisterEntry[]): RegisterEntry[]
 }
 
 function townKey(town: string | undefined): string {
-  return typeof town === 'string' ? town.trim().toLowerCase() : '';
+  return typeof town === 'string' ? placeKey(town) : '';
 }
 
 function narrowToTown(entries: RegisterEntry[], town: string | undefined): RegisterEntry[] {
@@ -259,16 +259,18 @@ function narrowToTown(entries: RegisterEntry[], town: string | undefined): Regis
 const EXACT_AMBIGUOUS_NOTE =
   'We are not sure which company is meant. Choose the company you intended from the matches below.';
 
-function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string): ExactSponsorMatch | null {
-  if (pool.length === 0) return null;
+function searchRegisterExact(all: RegisterEntry[], name: string, town?: string): ExactSponsorMatch | null {
   const qRaw = name.toLowerCase().trim();
   const q = legalName(name);
-  // Someone picked a bare name in a town with no licence under it, such as a
-  // removed sponsor. A namesake elsewhere is not the answer.
-  if (townKey(town) && q.base && !q.form) {
-    const inTown = pool.some(e => legalName(e.name).base === q.base && samePlace(e.town, town));
-    if (!inTown) return null;
-  }
+  // A town comes from a pick. For a bare name only entries in that town count, so a
+  // removed sponsor never opens as a namesake licensed elsewhere.
+  const pool = townKey(town) && q.base && !q.form
+    ? all.filter(e => {
+        const ln = legalName(e.name);
+        return ln.base === q.base && samePlace(e.town, town) && (!q.trade || ln.trade === q.trade);
+      })
+    : all;
+  if (pool.length === 0) return null;
   const rawMatches = pool.filter(e => e.name.toLowerCase().trim() === qRaw);
   if (rawMatches.length > 0) {
     // A town is only sent when someone picked this exact entry from a list, so
@@ -1678,27 +1680,42 @@ function buildHistoryFromRecords(records: ExternalHistoryRecord[], olderPossible
 async function findExternalHistory(
   companyName: string,
   lookupRecords: (companyName: string) => Promise<ExternalHistoryRecord[]>,
-  town: string
+  town: string,
+  pool: readonly RegisterEntry[]
 ): Promise<SponsorCheckResult | null> {
   const underName = await lookupRecords(companyName);
+  const q = legalName(companyName);
+  const current = pool.filter(e => legalName(e.name).base === q.base);
   // Several bodies can share a bare name. Take the one in the town asked for, else
   // the one seen last that has really left the register.
-  const tried = new Set<string>();
+  const bodies = new Map<string, ExternalHistoryRecord[]>();
+  for (const { data } of [...underName].reverse()) {
+    const key = bodyKey(data.company, data.city);
+    if (!bodies.has(key)) {
+      bodies.set(key, ownRecords(underName, { name: data.company, town: data.city }, current));
+    }
+  }
+  // The old town of a sponsor that moved is not a separate sponsor that was removed.
+  const earlierSelves = new Set<string>();
+  for (const [key, own] of bodies) {
+    for (const r of own) {
+      const part = bodyKey(r.data.company, r.data.city);
+      if (part !== key) earlierSelves.add(part);
+    }
+  }
   let matches: ExternalHistoryRecord[] = [];
   let olderPossible = false;
-  for (const seen of [...underName].reverse()) {
-    const { company, city } = seen.data;
-    const key = bodyKey(company, city);
-    if (tried.has(key)) continue;
-    tried.add(key);
-    if (town && !legalName(companyName).form && !samePlace(city, town)) continue;
-    const all = ownRecords(underName, { name: company, town: city }, []);
-    // An earlier self is not a separate sponsor that was removed.
-    for (const r of all) tried.add(bodyKey(r.data.company, r.data.city));
+  for (const [key, all] of bodies) {
+    const last = all.at(-1);
+    if (!last || earlierSelves.has(key)) continue;
+    if (town && !q.form) {
+      if (!samePlace(last.data.city, town)) continue;
+      if (q.trade && legalName(last.data.company).trade !== q.trade) continue;
+    }
     const own = stripSpuriousRemovals(all);
     if (own.at(-1)?.type !== 'removed') continue;
     matches = own;
-    olderPossible = mayBeOlder(underName, all, []);
+    olderPossible = mayBeOlder(underName, all, current);
     break;
   }
   if (matches.length === 0) return null;
@@ -1865,7 +1882,7 @@ async function checkSponsorOnceFromStore(companyName: string, town: string = '')
   }
 
   // 2. No exact match in the current register, so check the historical ledger.
-  const externalHistory = await findExternalHistory(companyName, findCompanyRecordsFromStore, place);
+  const externalHistory = await findExternalHistory(companyName, findCompanyRecordsFromStore, place, queryPool);
   if (externalHistory) return externalHistory;
   const elsewhere = place ? searchRegisterExact(queryPool, companyName) : null;
   if (elsewhere?.kind === 'ambiguous') return unsureResult(companyName, elsewhere);
@@ -1895,12 +1912,13 @@ export async function checkSponsor(companyName: string, town?: string): Promise<
   if (pointer) {
     try {
       const result = await checkSponsorOnceFromStore(companyName, place);
-      if (result.status !== 'Not Found') return result;
+      // A pick is an exact name, not a sentence to simplify.
+      if (result.status !== 'Not Found' || place) return result;
       const queryShard = await sponsorStore.readShardForBase(legalName(companyName).base);
-      if (searchRegisterExact(shardToRegisterPool(queryShard), companyName, place)) return result;
+      if (searchRegisterExact(shardToRegisterPool(queryShard), companyName)) return result;
       const simplified = simplifyConversationalQuery(companyName);
       if (!simplified) return result;
-      const retry = await checkSponsorOnceFromStore(simplified, place);
+      const retry = await checkSponsorOnceFromStore(simplified);
       const retryFoundSomething = retry.status !== 'Not Found' || (retry.candidates && retry.candidates.length > 0);
       return retryFoundSomething ? retry : result;
     } catch (err) {
@@ -1917,8 +1935,9 @@ export async function checkSponsor(companyName: string, town?: string): Promise<
     throw new Error(SPONSOR_REGISTER_UNAVAILABLE_MESSAGE);
   }
   const result = await checkSponsorOnce(companyName, place);
-  // A "not sure which company" answer stands: stripping "the" must not turn it into a yes.
-  if (result.status !== 'Not Found' || searchRegisterExact(workerRegister, companyName, place)) return result;
+  // A pick is an exact name, not a sentence to simplify. A "not sure which company"
+  // answer stands too: stripping "the" must not turn it into a yes.
+  if (result.status !== 'Not Found' || place || searchRegisterExact(workerRegister, companyName)) return result;
 
   // Raw query found nothing — a naive/conversational phrasing ("is tesco a
   // real company") often confuses the fuzzy matcher, since filler words like
@@ -1928,7 +1947,7 @@ export async function checkSponsor(companyName: string, town?: string): Promise<
   const simplified = simplifyConversationalQuery(companyName);
   if (!simplified) return result;
 
-  const retry = await checkSponsorOnce(simplified, place);
+  const retry = await checkSponsorOnce(simplified);
   const retryFoundSomething = retry.status !== 'Not Found' || (retry.candidates && retry.candidates.length > 0);
   return retryFoundSomething ? retry : result;
 }
@@ -2001,7 +2020,7 @@ async function checkSponsorOnce(companyName: string, town: string = ''): Promise
   // 2. No exact match in the current register — check our own pre-fetched
   // historical ledger for a confirmed removal. Everything from here on reads
   // only from our own data; nothing in checkSponsor ever makes a live call.
-  const externalHistory = await findExternalHistory(companyName, findCompanyRecords, place);
+  const externalHistory = await findExternalHistory(companyName, findCompanyRecords, place, workerRegister);
   if (externalHistory) {
     await cache.set(cacheKey, externalHistory);
     return externalHistory;

@@ -420,6 +420,58 @@ describe('review fixes', () => {
       ],
     });
     expect((await mod.checkSponsor('Riverside Practice')).status).toBe('Not Found');
+    expect((await mod.checkSponsor('Riverside Practice', 'Leeds')).status).toBe('Not Found');
+  });
+
+  it('does not report the old town either when the ledger lists the arrival first', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Someone Else Ltd', town: 'Leeds' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2024-06-01', type: 'added', data: { company: 'Riverside Practice', city: 'York' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Riverside Practice', city: 'Leeds' } },
+      ],
+    });
+    expect((await mod.checkSponsor('Riverside Practice')).status).toBe('Not Found');
+  });
+
+  it('a town pick opens only entries in that town, however the name is written', async () => {
+    const { mod } = await setup({
+      register: [
+        { name: 'Riverside Surgery', town: 'Leeds' },
+        { name: 'The Riverside Surgery', town: 'York' },
+        { name: 'Acme Company', town: 'Leeds' },
+        { name: 'Acme Company', town: 'Hull' },
+        { name: 'Acme', town: 'York' },
+        { name: 'A Person T/A Cheeky Chicken', town: 'Portsmouth' },
+      ],
+      ledger: [
+        { date: '2023-01-01', type: 'added', data: { company: 'A Person T/A Premier Store', city: 'Portsmouth' } },
+        { date: '2024-01-01', type: 'removed', data: { company: 'A Person T/A Premier Store', city: 'Portsmouth' } },
+      ],
+    });
+    expect((await mod.checkSponsor('Riverside Surgery', 'York')).town).toBe('York');
+    // Not turned into "Acme" in York, and the towns that do exist are offered.
+    const company = await mod.checkSponsor('Acme Company', 'York');
+    expect(company.status).toBe('Not Found');
+    expect((company.candidates ?? []).map(c => c.town).sort()).toEqual(['Hull', 'Leeds']);
+    expect(await mod.checkSponsor('A Person T/A Premier Store', 'Portsmouth')).toMatchObject({
+      status: 'Revoked', companyName: 'A Person T/A Premier Store',
+    });
+  });
+
+  it('keeps the grant date of a removed sponsor when its namesake is licensed', async () => {
+    const { mod } = await setup({
+      register: [{ name: 'Riverside Practice', town: 'Leeds' }],
+      ledger: [
+        { date: '2022-02-08', type: 'none', data: { company: 'Riverside Practice', city: 'Leeds' } },
+        { date: '2023-05-01', type: 'added', data: { company: 'Riverside Practice', city: 'York' } },
+        { date: '2024-06-01', type: 'removed', data: { company: 'Riverside Practice', city: 'York' } },
+      ],
+    });
+    const york = await mod.checkSponsor('Riverside Practice', 'York');
+    expect(york).toMatchObject({ status: 'Revoked', dateGranted: '2023-05-01' });
+    expect(york.history[0].details).toMatch(/^Added to/);
   });
 
   it('opens a removed sponsor with no town, or a town spelled with other marks', async () => {
