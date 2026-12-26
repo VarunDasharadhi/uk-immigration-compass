@@ -20,6 +20,20 @@ function formatMovementDate(date: string): string {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
+// The register holds several sponsors that fit the search and the server will not
+// guess between them. It answers "Not Found" with this note, and answers cached
+// before this page changed carry the same note, so the text is what to go by.
+const UNSURE_NOTE_START = 'We are not sure which company is meant';
+
+function unsureMessage(result: SponsorCheckResult | null): string | null {
+  if (!result || result.status !== 'Not Found' || !result.candidates?.length) return null;
+  if (!result.notes?.startsWith(UNSURE_NOTE_START)) return null;
+  const names = new Set(result.candidates.map(c => c.name.trim().toLowerCase()));
+  return names.size === 1
+    ? 'Several sponsors have this name. Choose the town.'
+    : 'Several sponsors have very similar names. Choose the one you meant.';
+}
+
 export const SponsorChecker: React.FC = () => {
   // The view lives in the URL hash (#/sponsors/browse) so a refresh keeps it.
   const [view, setView] = useState<'check' | 'browse'>(() =>
@@ -58,6 +72,7 @@ export const SponsorChecker: React.FC = () => {
   const [companyLookup, setCompanyLookup] = useState<CompanyLookupResult | null>(null);
   const [companyLookupLoading, setCompanyLookupLoading] = useState(false);
 
+  const unsure = unsureMessage(result);
   const isConfirmedResult = result?.status === 'Licensed' || result?.status === 'Revoked';
 
   useEffect(() => {
@@ -185,6 +200,30 @@ export const SponsorChecker: React.FC = () => {
     requestAnimationFrame(() => window.scrollTo(0, directoryScrollY.current));
   };
 
+  const candidateList = result?.candidates?.length ? (
+    <div className="space-y-2">
+      {result!.candidates!.map((candidate, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => handleCandidateSelect(candidate.name, candidate.town)}
+          className="w-full text-left p-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 transition-colors flex items-center justify-between gap-4 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-blue-950/30 dark:hover:border-blue-700"
+        >
+          <div>
+            <span className="font-semibold text-slate-900 dark:text-slate-100 block">{candidate.name}</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">{candidate.town} · {candidate.route}</span>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full ${candidate.status === 'Revoked' ? 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'}`}>
+              {candidate.status}
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400 dark:text-slate-500" />
+          </div>
+        </button>
+      ))}
+    </div>
+  ) : null;
+
   return (
     <div>
       <PageHero
@@ -294,12 +333,17 @@ export const SponsorChecker: React.FC = () => {
             <div className="bg-white dark:bg-slate-900 rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-lg dark:shadow-black/40">
               {/* Status Banner */}
               <div className="p-8 pb-4 text-center">
-                <h3 className="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">{result.companyName} ({result.town})</h3>
+                <h3 className="text-2xl font-bold text-slate-900 dark:text-slate-100 mb-6">{unsure ? result.companyName : `${result.companyName} (${result.town})`}</h3>
 
                 {result.status === 'Licensed' ? (
                   <div className="flex items-center justify-center gap-2 p-4 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-100 font-bold dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/40">
                     <CheckCircle className="w-5 h-5" />
                     <span>Active Sponsor Licence</span>
+                  </div>
+                ) : unsure ? (
+                  <div className="flex items-center justify-center gap-2 p-4 bg-amber-50 text-amber-700 rounded-xl border border-amber-100 font-bold dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/40">
+                    <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+                    <span>{unsure}</span>
                   </div>
                 ) : result.status === 'Unknown' ? (
                   <div className="flex items-center justify-center gap-2 p-4 bg-amber-50 text-amber-700 rounded-xl border border-amber-100 font-bold dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/40">
@@ -314,6 +358,9 @@ export const SponsorChecker: React.FC = () => {
                 )}
               </div>
 
+              {unsure ? (
+                <div className="p-8 pt-0">{candidateList}</div>
+              ) : (
               <div className="p-8 pt-4">
                 {/* Status Row — company name is already shown in the heading
                     above, so this only needs to add Location and Rating. */}
@@ -476,35 +523,14 @@ export const SponsorChecker: React.FC = () => {
                       {result.candidates.length === 1 ? 'Possible match' : 'Possible matches'}
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-                      {result.status === 'Not Found' && result.notes.startsWith('We are not sure which company is meant')
-                        ? 'More than one organisation has this name. Choose the town.'
-                        : `No exact entry was found for "${searchTerm}". These are similarly named. Pick the one you meant and we'll check its confirmed status.`}
+                      {`No exact entry was found for "${searchTerm}". These are similarly named. Pick the one you meant and we'll check its confirmed status.`}
                     </p>
-                    <div className="space-y-2">
-                      {result.candidates.map((candidate, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => handleCandidateSelect(candidate.name, candidate.town)}
-                          className="w-full text-left p-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 transition-colors flex items-center justify-between gap-4 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-blue-950/30 dark:hover:border-blue-700"
-                        >
-                          <div>
-                            <span className="font-semibold text-slate-900 dark:text-slate-100 block">{candidate.name}</span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400">{candidate.town} · {candidate.route}</span>
-                          </div>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full ${candidate.status === 'Revoked' ? 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'}`}>
-                              {candidate.status}
-                            </span>
-                            <ChevronRight className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                    {candidateList}
                   </div>
                 )}
 
               </div>
+              )}
             </div>
             </Reveal>
           )}

@@ -337,6 +337,21 @@ describe('sponsor identity matching and history', () => {
 });
 
 describe('review fixes', () => {
+  it('picking either name from that list opens its own answer', async () => {
+    const { mod } = await setup({
+      register: [
+        { name: 'Acme', town: 'Leeds', route: 'Student' },
+        { name: 'Acme Ltd', town: 'Leeds', route: 'Skilled Worker' },
+      ],
+    });
+    const bare = await mod.checkSponsor('Acme', 'Leeds');
+    expect(bare).toMatchObject({ status: 'Licensed', companyName: 'Acme', town: 'Leeds', routes: ['Student'] });
+    const limited = await mod.checkSponsor('Acme Ltd', 'Leeds');
+    expect(limited).toMatchObject({ status: 'Licensed', companyName: 'Acme Ltd', routes: ['Skilled Worker'] });
+    // A town the name is not registered in decides nothing.
+    expect((await mod.checkSponsor('Acme', 'York')).status).toBe('Not Found');
+  });
+
   it('is not sure when a bare name and a Ltd name share a town', async () => {
     const { mod } = await setup({ register: [{ name: 'Acme', town: 'Leeds' }, { name: 'Acme Ltd', town: 'Leeds' }] });
     expect((await mod.checkSponsor('The Acme')).status).toBe('Not Found');
@@ -490,8 +505,9 @@ describe('town choices and shared names', () => {
     expect(withForm.companyName).toBe('Acme Ltd');
 
     const inLeeds = await mod.checkSponsor('Acme', 'Leeds');
-    expect(inLeeds.status).toBe('Not Found');
-    expect((inLeeds.candidates ?? []).map(c => c.name).sort()).toEqual(['Acme', 'Acme Ltd']);
+    // The town means this entry was picked from the list, so it opens.
+    expect(inLeeds.status).toBe('Licensed');
+    expect(inLeeds.companyName).toBe('Acme');
 
     const inBristol = await mod.checkSponsor('Acme', 'Bristol');
     expect(inBristol.status).toBe('Licensed');

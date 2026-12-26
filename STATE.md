@@ -17,7 +17,7 @@ nightly news job (`services/news/`) and the Jargon Buster, both off unless `ANTH
 
 ## Where the code stands
 
-Branch for review (cut from `main` on 2026-12-23; check git for whether it is merged):
+In `main` and live since 2026-12-26 (`f41584f`):
 
 - News: `services/news/` reads GOV.UK, cuts each Statement of Changes into its separate changes and
   keeps one card per real change. Code works out dates and status on every read.
@@ -49,15 +49,9 @@ type-check and lint green at that point. `docs/journal/2026-09-24.md` is the lat
 narrative. `docs/journal/2026-09-13.md` preserves the earlier checkpoint, and
 `docs/journal/2026-09-11.md` covers alerts and petitions. Highlights:
 
-- Email alerts LIVE and verified in production (2026-09-11): double opt-in capture card on the
-  News tab, `/api/alerts/*` routes riding the api/index catch-all (api/ sits at Vercel Hobby's
-  12-function cap, no new function files), subscribers in the shared Upstash Redis, daily digest
-  sent from the nightly refresh cron via Resend. RESEND_API_KEY is in Vercel production (added
-  via CLI, Sensitive). Subscribe, Gmail delivery of the confirmation, and confirm-link round
-  trip all verified live; first digest fires on the nightly cron (00:00 UTC) with a Gmail check
-  scheduled the next morning. Resend is still on the sandbox sender (onboarding@resend.dev), so
-  only the Resend account owner's address receives mail until a domain is verified at
-  resend.com/domains and ALERTS_FROM_EMAIL is set; other signups get an honest send-failure error.
+- Email alerts are off: no sign-up box, no digest. They ran in production from 2026-09-11 (Resend,
+  subscribers in the shared Upstash Redis, `/api/alerts/*`). Addresses from then are still stored
+  and wait on Varun's decision; confirm and unsubscribe links still work.
 - Ko-fi account restored (appeal upheld 2026-09-13); Donate buttons live again via KOFI_URL,
   with donate_click (from = route) and sponsor_check (found = status) events feeding the
   Events panel. Adzuna added to the sponsor card's open-roles links, routed through AWIN once

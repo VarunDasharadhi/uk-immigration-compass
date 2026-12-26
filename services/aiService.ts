@@ -265,6 +265,10 @@ function searchRegisterExact(pool: RegisterEntry[], name: string, town?: string)
   const q = legalName(name);
   const rawMatches = pool.filter(e => e.name.toLowerCase().trim() === qRaw);
   if (rawMatches.length > 0) {
+    // A town is only sent when someone picked this exact entry from a list, so
+    // it answers the question; asking again would show the same list for ever.
+    const picked = townKey(town) ? rawMatches.filter(e => townKey(e.town) === townKey(town)) : [];
+    if (picked.length > 0) return { kind: 'licensed', entries: picked };
     let entries = rawMatches;
     if (q.base && !q.form) {
       const sameBase = pool.filter(e => legalName(e.name).base === q.base);
@@ -1898,7 +1902,7 @@ export async function checkSponsor(companyName: string, town?: string): Promise<
 // previously-cached result forever — bump the version instead of needing to
 // manually clear disk/Redis caches after every fix. Combined with the TTL
 // below so future changes self-heal without a version bump too.
-const SPONSOR_CACHE_VERSION = 'v5';
+const SPONSOR_CACHE_VERSION = 'v6';
 const SPONSOR_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function notFoundResult(companyName: string, notes: string, candidates?: SponsorCandidate[]): SponsorCheckResult {

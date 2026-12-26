@@ -87,7 +87,12 @@ function renderPrerenderOutput() {
     [resolve(process.cwd(), 'scripts', 'generate-archive-prerender.mjs')],
     {
       cwd: process.cwd(),
-      env: { ...process.env, ARCHIVE_PRERENDER_DIST_DIR: distDir },
+      env: {
+        ...process.env,
+        ARCHIVE_PRERENDER_DIST_DIR: distDir,
+        // Nothing listens here: the page shell is tested, not today's live news.
+        ARCHIVE_SOURCE_URL: 'http://127.0.0.1:1/',
+      },
       encoding: 'utf8',
     }
   );

@@ -75,7 +75,7 @@ describe('SponsorChecker town choices', () => {
     await user.type(screen.getByPlaceholderText(/Acme Solutions Ltd/i), 'Riverside Practice');
     await user.click(screen.getByRole('button', { name: /Verify Licence Status/i }));
 
-    expect(await screen.findByText('More than one organisation has this name. Choose the town.')).toBeInTheDocument();
+    expect(await screen.findByText('Several sponsors have this name. Choose the town.')).toBeInTheDocument();
     expect(screen.getByText(/Bristol.*Skilled Worker/)).toBeInTheDocument();
     expect(screen.getByText(/Leeds.*Student/)).toBeInTheDocument();
 
@@ -85,6 +85,54 @@ describe('SponsorChecker town choices', () => {
       expect(apiClient.checkSponsor).toHaveBeenLastCalledWith('Riverside Practice', 'Leeds')
     );
     expect(await screen.findByText('Riverside Practice (Leeds)')).toBeInTheDocument();
+  });
+
+  const search = async (name: string, answer: unknown) => {
+    const user = userEvent.setup();
+    (apiClient.checkSponsor as jest.Mock).mockResolvedValueOnce(answer);
+    render(<SponsorChecker />);
+    await user.type(screen.getByPlaceholderText(/Acme Solutions Ltd/i), name);
+    await user.click(screen.getByRole('button', { name: /Verify Licence Status/i }));
+  };
+
+  it('an unsure answer never says Not Found or Unknown, and says things once', async () => {
+    await search('Riverside Practice', SHARED_NAME_RESULT);
+    expect(await screen.findByRole('heading', { name: 'Riverside Practice' })).toBeInTheDocument();
+    expect(screen.queryByText(/Not Found/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Unknown/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/We are not sure/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Possible match/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Choose the/)).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Riverside Practice.*Licensed/ })).toHaveLength(2);
+  });
+
+  it('does not claim one shared name when the matches have different names', async () => {
+    await search('Riverside Practice', {
+      ...SHARED_NAME_RESULT,
+      candidates: [
+        { name: 'Riverside Practice', town: 'Leeds', route: 'Skilled Worker', status: 'Licensed' },
+        { name: 'Riverside Practice Ltd', town: 'Leeds', route: 'Student', status: 'Licensed' },
+      ],
+    });
+    expect(
+      await screen.findByText('Several sponsors have very similar names. Choose the one you meant.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/have this name/)).not.toBeInTheDocument();
+  });
+
+  it('a real not-found answer still shows red Not Found, its details and near matches', async () => {
+    await search('Greggs plc', {
+      ...SHARED_NAME_RESULT,
+      companyName: 'Greggs plc',
+      notes: "We couldn't find this company in our records.",
+      candidates: [{ name: 'Gregg Ltd', town: 'York', route: 'Skilled Worker', status: 'Licensed' }],
+    });
+    expect(await screen.findByText('Licence status: Not Found')).toBeInTheDocument();
+    expect(screen.getByText('Greggs plc (Unknown)')).toBeInTheDocument();
+    expect(screen.getByText("We couldn't find this company in our records.")).toBeInTheDocument();
+    expect(screen.getByText('Possible match')).toBeInTheDocument();
+    expect(screen.getByText(/No exact entry was found for "Greggs plc"/)).toBeInTheDocument();
+    expect(screen.queryByText(/Several sponsors/)).not.toBeInTheDocument();
   });
 
   it.each([

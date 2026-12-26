@@ -474,7 +474,7 @@ describe('sponsor store answers match today exactly', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     const oldCacheKeys = [...setup.cache.get.mock.calls, ...setup.cache.set.mock.calls]
       .map(call => String(call[0]))
-      .filter(key => key.startsWith('sponsor:v5:') || key.startsWith('history-bucket:'));
+      .filter(key => key.startsWith('sponsor:v6:') || key.startsWith('history-bucket:'));
     expect(oldCacheKeys).toEqual([]);
     const historyReads = setup.fake.calls.filter(call =>
       ['hmget', 'hget', 'get'].includes(call.method) && String(call.args[0]).startsWith('history-')
