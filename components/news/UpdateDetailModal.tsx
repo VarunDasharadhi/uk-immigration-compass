@@ -44,7 +44,7 @@ export const UpdateDetailModal: React.FC<UpdateDetailModalProps> = ({ item, offi
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto custom-scrollbar">
           <div className="p-8 sm:p-10 pb-6 border-b border-slate-100 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-800/50">
-            <div className="flex flex-wrap items-center gap-3 mb-4">
+            <div className="flex flex-wrap items-center gap-3 mb-4 pr-6 sm:pr-0">
               <StatusBadge status={item.status} large />
               <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Clock className="w-4 h-4" /> {item.date}
