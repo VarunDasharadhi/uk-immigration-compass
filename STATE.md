@@ -50,8 +50,8 @@ narrative. `docs/journal/2026-09-13.md` preserves the earlier checkpoint, and
 `docs/journal/2026-09-11.md` covers alerts and petitions. Highlights:
 
 - Email alerts are off: no sign-up box, no digest. They ran in production from 2026-09-11 (Resend,
-  subscribers in the shared Upstash Redis, `/api/alerts/*`). Varun decided on 2026-12-26 to delete
-  every stored address; check it was done before the privacy page that says so goes live. Old email links only show
+  subscribers in the shared Upstash Redis, `/api/alerts/*`). Every stored address was deleted on
+  2026-12-26, before the privacy page that says so went live. Old email links only show
   "Email alerts are closed".
 - Ko-fi account restored (appeal upheld 2026-09-13); Donate buttons live again via KOFI_URL,
   with donate_click (from = route) and sponsor_check (found = status) events feeding the
